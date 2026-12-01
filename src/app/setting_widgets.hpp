@@ -20,7 +20,8 @@ public:
     virtual void select(const std::string& choice)=0;
     virtual void addSection(const std::string& choice,QWidget* section)=0;
 };
-CollectionEditor* collection_control(const std::vector<std::string>& choices,const SettingSelection& selected,const std::string& label);
+CollectionEditor* collection_control(const std::vector<std::string>& choices,const SettingSelection& selected,const std::string& label,
+    bool field_settings=false);
 ChoiceControl* choice_control(const extensions::Setting& field,const std::string& selected,bool compact=false);
 QWidget* inline_selection(const extensions::Setting& field,const SettingSelection& selected,bool compact,unsigned columns=0);
 QWidget* selection_control(const std::vector<std::string>& choices,const SettingSelection& selected,bool ordered);

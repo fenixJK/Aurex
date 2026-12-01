@@ -217,6 +217,23 @@ public:
     extensions::PlotProgress plot_progress() const override { return {preview_status_=="Running",preview_status_=="Running"?"Simulating…":preview_status_}; }
     std::map<std::string,std::string> setting_summaries() const override {
         std::map<std::string,std::string> result;
+        const auto& preferences=*plan_.preferences;
+        std::vector<std::size_t> priority;
+        if (preferences.needs_nectar()) {
+            for (std::size_t i=0;i<nectar_names().size();++i)
+                if (preferences.targets[i].minimum>0) priority.push_back(i);
+            std::stable_sort(priority.begin(),priority.end(),[&](auto a,auto b) { return preferences.priorities[a]<preferences.priorities[b]; });
+        }
+        std::string overview=preferences.mode==Mode::items?"Item goals first":"Nectar first";
+        if (preferences.secondary) overview+=preferences.mode==Mode::items?" · Spare slots for nectar":" · Also farm items";
+        if (!priority.empty()) {
+            overview+="\nNectar priority: ";
+            for (std::size_t i=0;i<priority.size();++i) {
+                if (i) overview+=" → ";
+                overview+=nectar_names()[priority[i]];
+            }
+        }
+        result["plan-overview"]=std::move(overview);
         if (plan_.preferences->mode==Mode::items)
             result["mode"]=plan_.preferences->secondary?"Item goals come first; spare slots follow the nectar targets.":"Only item goals are used. Nectar targets are inactive.";
         for (std::size_t i=0;i<5;++i) {
@@ -484,6 +501,9 @@ extensions::Manifest module_manifest(const ExecutionPlan& plan,std::string id,st
     for(auto& section:result.page->sections) if(section.tool.empty() && !section.metrics && section.tab.empty())
         section.tab=section.id=="fields"?"Fields":"Setup";
     std::stable_partition(result.page->sections.begin(),result.page->sections.end(),[](const auto& section) { return !section.order_group.empty(); });
+    extensions::PageSection overview{"plan-overview","Current plan"};
+    overview.tab="Setup"; overview.summary_card=true;
+    result.page->sections.insert(result.page->sections.begin(),std::move(overview));
     const auto materials=std::find_if(result.page->sections.begin(),result.page->sections.end(),[](const auto& section) { return section.id=="materials"; });
     std::rotate(result.page->sections.begin(),materials,materials+1);
     result.page->sections.insert(result.page->sections.begin(),{"mode","Setup","Drag nectars to set their priority. Set a target to Off to skip it.",{"mode","secondary"},false,2});

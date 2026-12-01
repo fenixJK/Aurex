@@ -69,6 +69,7 @@ class GatheringModule final : public extensions::Module {
     mutable std::string detail_;
     bool started_{};
     std::vector<extensions::HotbarUse> hotbar_uses_;
+    std::map<std::string,std::string> summaries_;
     mutable bool routine_run_{};
     mutable std::size_t rotation_{};
 public:
@@ -197,6 +198,22 @@ public:
             }
         }
         gathering::program(plan,network_,policy_,source_);
+        summaries_.clear();
+        if (controls_) for (const auto& field:plan.fields) {
+            const auto id=field_prefix(field.preference.field),prefix=id+"-";
+            const auto minutes=std::get<int>(settings.at(prefix+"gather-minutes"));
+            const auto bag=std::get<int>(settings.at(prefix+"backpack-percent"));
+            summaries_[id+"-summary"]=std::to_string(minutes)+" min or "+std::to_string(bag)+"% full · "+
+                (field.return_item?"Whirligig or ":"")+(field.reset_return?"Reset":"Walk back");
+            const auto size=std::get<int>(settings.at(prefix+"pattern-scale"));
+            const auto reps=std::get<int>(settings.at(prefix+"pattern-repetitions"));
+            summaries_[id+"-pattern-options"]=std::to_string(size)+"% size · "+std::to_string(reps)+(reps==1?" repeat":" repeats");
+            summaries_[id+"-extend"]=field.extend_while.empty()?"Off":
+                "Up to "+std::to_string(std::chrono::duration_cast<std::chrono::minutes>(field.extension_limit).count())+
+                " extra min while selected buffs are active";
+            summaries_[id+"-layout"]=std::get<std::string>(settings.at(prefix+"facing"))+
+                (field.shift_lock.value_or(false)?" · Shift Lock on":" · Shift Lock off");
+        }
         plan_=std::move(plan); results_.reset(); detail_.clear(); routine_run_=false; rotation_=0; started_=true;
     }
     void update(const extensions::SessionView& view) override {
@@ -204,6 +221,7 @@ public:
         detail_=view.feature && view.feature->module_id==id_?view.feature->message:std::string{};
     }
     std::vector<extensions::HotbarUse> hotbar_uses() const override { return hotbar_uses_; }
+    std::map<std::string,std::string> setting_summaries() const override { return summaries_; }
     std::vector<extensions::Metric> metrics() const override {
         if (!started_) return {{"Status","Stopped"}};
         if (!results_) return {{"Status","Ready"},{"Fields",std::to_string(std::count_if(plan_.fields.begin(),plan_.fields.end(),[](const auto& f) { return f.preference.enabled; }))},
@@ -427,10 +445,14 @@ extensions::Manifest module_manifest(const Plan& defaults,std::string id,std::st
             const auto heading=field.rotation?game::turned_heading(0,*field.rotation):0;
             result.settings.push_back({prefix+"shift-lock","Shift Lock",field.shift_lock.value_or(defaults.shift_lock)});
             result.settings.push_back({prefix+"facing","Camera turn",facings.at(heading),0,0,facings});
-            extensions::PageSection basic{id,"Pattern",{},
-                {prefix+"pattern",prefix+"pattern-width",prefix+"pattern-scale",prefix+"pattern-repetitions",prefix+"invert-fb",prefix+"invert-lr"},false,2};
-            basic.collection="fields"; basic.choice=field.preference.field;
+            extensions::PageSection basic{id+"-summary",name,{},
+                {prefix+"pattern",prefix+"pattern-width"},false,2};
+            basic.collection="fields"; basic.choice=name; basic.summary_card=true;
             result.page->sections.push_back(std::move(basic));
+            extensions::PageSection options{id+"-pattern-options","Pattern options",{},
+                {prefix+"pattern-scale",prefix+"pattern-repetitions",prefix+"invert-fb",prefix+"invert-lr"},false,2,true};
+            options.collection="fields"; options.choice=name;
+            result.page->sections.push_back(std::move(options));
             extensions::PageSection limits{id+"-limits","When to return",{},{prefix+"gather-minutes",prefix+"backpack-percent"},false,2};
             limits.collection="fields"; limits.choice=field.preference.field;
             if (reset_returns) limits.settings.push_back(prefix+"return-method");
@@ -440,11 +462,11 @@ extensions::Manifest module_manifest(const Plan& defaults,std::string id,std::st
             }
             result.page->sections.push_back(std::move(limits));
             extensions::PageSection extend{id+"-extend","Extend gathering",{},
-                {prefix+"extend-while",prefix+"extend-minutes"},false,1};
+                {prefix+"extend-while",prefix+"extend-minutes"},false,1,true};
             extend.collection="fields"; extend.choice=field.preference.field;
             result.page->sections.push_back(std::move(extend));
             extensions::PageSection layout{id+"-layout","Position",{},
-                {prefix+"start-forward",prefix+"start-side",prefix+"facing",prefix+"shift-lock"},false,2};
+                {prefix+"start-forward",prefix+"start-side",prefix+"facing",prefix+"shift-lock"},false,2,true};
             layout.collection="fields"; layout.choice=field.preference.field;
             if (sprinklers && sprinklers->recenter) layout.settings.push_back(prefix+"recenter");
             result.page->sections.push_back(std::move(layout));

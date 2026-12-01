@@ -11,12 +11,18 @@
 #include <QProxyStyle>
 #include <QStyleFactory>
 #include <QStyleOptionButton>
+#include <QToolButton>
 #include <QVariantAnimation>
 
 namespace hive::app {
 class ControlsStyle final : public QProxyStyle {
+    bool motion_;
 public:
-    ControlsStyle():QProxyStyle(QStyleFactory::create("Fusion")) {}
+    explicit ControlsStyle(bool motion=true):QProxyStyle(QStyleFactory::create("Fusion")),motion_(motion) {}
+    int styleHint(StyleHint hint,const QStyleOption* option=nullptr,const QWidget* widget=nullptr,QStyleHintReturn* data=nullptr) const override {
+        if (!motion_ && (hint==SH_Widget_Animate || hint==SH_Widget_Animation_Duration)) return 0;
+        return QProxyStyle::styleHint(hint,option,widget,data);
+    }
     void polish(QWidget* widget) override {
         QProxyStyle::polish(widget);
         if (qobject_cast<QAbstractSpinBox*>(widget) || qobject_cast<QComboBox*>(widget)) {
@@ -72,6 +78,75 @@ public:
         painter->restore();
     }
 };
+class PageReveal final : public QWidget {
+    QVariantAnimation animation_;
+    QColor tint_{"#131b20"};
+public:
+    explicit PageReveal(QWidget* parent):QWidget(parent) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setStyleSheet("background:transparent;");
+        animation_.setDuration(110);
+        animation_.setStartValue(.28);
+        animation_.setEndValue(0.);
+        animation_.setEasingCurve(QEasingCurve::OutCubic);
+        connect(&animation_,&QVariantAnimation::valueChanged,this,[this](const QVariant& value) {
+            tint_.setAlphaF(value.toReal()); update();
+        });
+        connect(&animation_,&QVariantAnimation::finished,this,&QWidget::hide);
+        hide();
+    }
+    void show_over(QWidget* page) {
+        animation_.stop();
+        if (!page || !page->isVisible() || !style()->styleHint(QStyle::SH_Widget_Animation_Duration)) {
+            hide(); return;
+        }
+        setGeometry(QRect(page->mapTo(parentWidget(),QPoint{}),page->size()));
+        raise(); show(); animation_.start();
+    }
+protected:
+    void paintEvent(QPaintEvent*) override { QPainter(this).fillRect(rect(),tint_); }
+};
+template<class Tabs>
+void add_page_reveal(Tabs* tabs) {
+    auto reveal=new PageReveal(tabs);
+    QObject::connect(tabs,&Tabs::currentChanged,reveal,[tabs,reveal] { reveal->show_over(tabs->currentWidget()); });
+}
+
+class DisclosureButton final : public QToolButton {
+    QVariantAnimation motion_;
+    qreal angle_{};
+    void set_angle(qreal angle) {
+        angle_=angle;
+        QPixmap icon(QSize(14,14)*devicePixelRatioF());
+        icon.setDevicePixelRatio(devicePixelRatioF());
+        icon.fill(Qt::transparent);
+        QPainter painter(&icon);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.translate(7,7); painter.rotate(angle);
+        painter.setPen(QPen(QColor("#a8bcb1"),1.5,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        painter.drawPolyline(QPolygonF{{-2,-4},{2,0},{-2,4}});
+        painter.end();
+        setIcon(QIcon(icon));
+    }
+public:
+    explicit DisclosureButton(const QString& title) {
+        setText(title); setCheckable(true);
+        setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        setIconSize({14,14});
+        setCursor(Qt::PointingHandCursor);
+        set_angle(0);
+        motion_.setDuration(140);
+        motion_.setEasingCurve(QEasingCurve::OutCubic);
+        connect(&motion_,&QVariantAnimation::valueChanged,this,[this](const QVariant& value) { set_angle(value.toReal()); });
+        connect(this,&QToolButton::toggled,this,[this](bool open) {
+            motion_.stop();
+            const qreal target=open?90.:0.;
+            if (!isVisible() || !style()->styleHint(QStyle::SH_Widget_Animation_Duration)) { set_angle(target); return; }
+            motion_.setStartValue(angle_); motion_.setEndValue(target); motion_.start();
+        });
+    }
+};
+
 class Toggle final : public QCheckBox {
     QVariantAnimation animation_;
     qreal position_{};
@@ -82,11 +157,11 @@ public:
         connect(&animation_,&QVariantAnimation::valueChanged,this,[this](const QVariant& value) { position_=value.toReal(); update(); });
         connect(this,&QCheckBox::toggled,this,[this](bool checked) {
             animation_.stop();
-            if (!isVisible()) { position_=checked?1:0; update(); return; }
+            if (!isVisible() || !style()->styleHint(QStyle::SH_Widget_Animation_Duration)) { position_=checked?1:0; update(); return; }
             animation_.setStartValue(position_); animation_.setEndValue(checked?1.0:0.0); animation_.start();
         });
     }
-    QSize sizeHint() const override { return {fontMetrics().horizontalAdvance(text())+68,34}; }
+    QSize sizeHint() const override { return {text().isEmpty()?48:fontMetrics().horizontalAdvance(text())+68,34}; }
     QSize minimumSizeHint() const override { return sizeHint(); }
 protected:
     bool hitButton(const QPoint& point) const override { return rect().contains(point); }

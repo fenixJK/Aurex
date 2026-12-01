@@ -5,6 +5,7 @@
 #include <QSpinBox>
 #include <QStyle>
 #include <QToolButton>
+#include <QVariantAnimation>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <map>
@@ -18,11 +19,29 @@ class OrderedRows final : public QWidget {
     std::map<QObject*,QWidget*> grips_;
     QWidget *pressed_{}, *grip_{}, *placeholder_{};
     QPoint start_, offset_;
+    struct Slide { QWidget* widget; QPoint from,to; };
+    QVariantAnimation motion_;
+    std::vector<Slide> slides_;
+    std::vector<int> slot_centers_;
 
-    void refresh() {
+    void refresh(bool animate=false) {
+        animate=animate && isVisible() && style()->styleHint(QStyle::SH_Widget_Animation_Duration);
+        std::map<QWidget*,QPoint> previous;
+        if (animate) for (const auto& row:rows_) previous.emplace(row.widget,row.widget->pos());
+        motion_.stop(); slides_.clear();
         while (auto item=layout_->takeAt(0)) delete item;
         for (const auto& row:rows_) layout_->addWidget(placeholder_ && row.widget==pressed_ ? placeholder_ : row.widget);
         layout_->activate();
+        slot_centers_.clear();
+        for (const auto& row:rows_) {
+            auto* widget=placeholder_ && row.widget==pressed_?placeholder_:row.widget;
+            slot_centers_.push_back(widget->geometry().center().y());
+            if (animate && widget!=placeholder_ && previous.at(widget)!=widget->pos()) {
+                slides_.push_back({widget,previous.at(widget),widget->pos()});
+                widget->move(previous.at(widget));
+            }
+        }
+        if (!slides_.empty()) motion_.start();
     }
     void save_order() {
         for (std::size_t i=0;i<rows_.size();++i) rows_[i].priority->setValue(int(i)+1);
@@ -32,7 +51,7 @@ class OrderedRows final : public QWidget {
         if (!isEnabled() || placeholder_ || found==rows_.end()) return;
         const auto target=found-rows_.begin()+direction;
         if (target<0 || target>=int(rows_.size())) return;
-        std::iter_swap(found,rows_.begin()+target); refresh(); save_order();
+        std::iter_swap(found,rows_.begin()+target); refresh(true); save_order();
     }
     void begin_drag() {
         original_=rows_;
@@ -51,10 +70,10 @@ class OrderedRows final : public QWidget {
         const auto y=mapFromGlobal(global).y()-offset_.y();
         const auto center=y+pressed_->height()/2;
         int target=0;
-        for (const auto& row:rows_) if (row.widget!=pressed_ && center>row.widget->geometry().center().y()) ++target;
+        for (std::size_t i=0;i<rows_.size();++i) if (rows_[i].widget!=pressed_ && center>slot_centers_[i]) ++target;
         const auto found=std::find_if(rows_.begin(),rows_.end(),[&](const auto& row) { return row.widget==pressed_; });
         if (target!=found-rows_.begin()) {
-            const auto row=*found; rows_.erase(found); rows_.insert(rows_.begin()+target,row); refresh();
+            const auto row=*found; rows_.erase(found); rows_.insert(rows_.begin()+target,row); refresh(true);
         }
         pressed_->move(0,y); pressed_->raise();
     }
@@ -66,7 +85,7 @@ class OrderedRows final : public QWidget {
             delete placeholder_; placeholder_=nullptr;
             pressed_->setProperty("dragging-row",false);
             pressed_->style()->unpolish(pressed_); pressed_->style()->polish(pressed_);
-            refresh();
+            refresh(true);
             if (commit && changed) save_order();
             original_.clear();
         }
@@ -113,6 +132,11 @@ class OrderedRows final : public QWidget {
 public:
     explicit OrderedRows(QWidget* parent=nullptr):QWidget(parent),layout_(new QVBoxLayout(this)) {
         setObjectName("ordered-setting-rows"); layout_->setContentsMargins(0,0,0,0); layout_->setSpacing(3);
+        motion_.setDuration(140); motion_.setEasingCurve(QEasingCurve::OutCubic);
+        motion_.setStartValue(0.); motion_.setEndValue(1.);
+        connect(&motion_,&QVariantAnimation::valueChanged,this,[this](const QVariant& value) {
+            for (const auto& slide:slides_) slide.widget->move(slide.from+(slide.to-slide.from)*value.toReal());
+        });
     }
     void bind(QWidget* grip,QWidget* row) {
         grips_[grip]=row; grip->installEventFilter(this); grip->setCursor(Qt::OpenHandCursor); grip->setFocusPolicy(Qt::StrongFocus);

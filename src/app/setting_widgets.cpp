@@ -143,7 +143,7 @@ class CollectionControl final : public CollectionEditor {
         if(edited && !signalsBlocked() && changed) changed();
     }
 public:
-    CollectionControl(const std::vector<std::string>& choices,const SettingSelection& selected,const std::string& label):choices_(choices) {
+    CollectionControl(const std::vector<std::string>& choices,const SettingSelection& selected,const std::string& label,bool field_settings):choices_(choices) {
         auto layout=new QVBoxLayout(this); layout->setContentsMargins(0,0,0,0); layout->setSpacing(8);
         auto bar=new QHBoxLayout; bar->setSpacing(6); layout->addLayout(bar);
         fields_=new QTabBar; fields_->setObjectName("collection-fields"); fields_->setExpanding(false);
@@ -152,7 +152,8 @@ public:
         add_=new QPushButton; add_->setText("+ "+q(label)); add_->setObjectName("collection-add");
         available_=new QMenu(add_); add_->setMinimumWidth(88); bar->addWidget(add_);
         connect(add_,&QPushButton::clicked,this,[this] { available_->popup(add_->mapToGlobal(QPoint(0,add_->height()))); });
-        auto reset=new QPushButton("Defaults"); defaults_=reset; reset->setObjectName("collection-defaults"); bar->addWidget(reset);
+        auto reset=new QPushButton(field_settings?"Reset this field":"Defaults"); defaults_=reset; reset->setObjectName("collection-defaults"); bar->addWidget(reset);
+        if (field_settings) reset->setToolTip("Restore defaults for the selected field. Shared settings and field order stay as they are.");
         copy_=new QPushButton("Copy"); copy_->setObjectName("collection-copy");
         paste_=new QPushButton("Paste"); paste_->setObjectName("collection-paste");
         copy_->setToolTip("Copy this field's settings.");
@@ -347,7 +348,9 @@ public:
     }
 };
 }
-CollectionEditor* collection_control(const std::vector<std::string>& choices,const SettingSelection& selected,const std::string& label) { return new CollectionControl(choices,selected,label); }
+CollectionEditor* collection_control(const std::vector<std::string>& choices,const SettingSelection& selected,const std::string& label,bool field_settings) {
+    return new CollectionControl(choices,selected,label,field_settings);
+}
 ChoiceControl* choice_control(const extensions::Setting& field,const std::string& selected,bool compact) { return new ChoiceEditor(field,selected,compact); }
 QWidget* inline_selection(const extensions::Setting& field,const SettingSelection& selected,bool compact,unsigned columns) { return new InlineSelection(field,selected,compact,columns); }
 QWidget* selection_control(const std::vector<std::string>& choices,const SettingSelection& selected,bool ordered) { return new SelectionControl(choices,selected,ordered); }

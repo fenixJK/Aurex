@@ -40,6 +40,7 @@ struct PageSection {
     std::string order_group,order_setting;
     bool inline_labels{};
     std::string panel;
+    bool summary_card{};
 };
 struct PageLayout { std::vector<PageSection> sections; bool compact{}; };
 namespace RequestService {

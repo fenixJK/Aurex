@@ -1,7 +1,9 @@
 #include "status_page.hpp"
 #include "controls.hpp"
 #include "report_appearance.hpp"
+#include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QFormLayout>
 #include <QLabel>
@@ -9,6 +11,8 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QTabWidget>
 #include <QVBoxLayout>
@@ -26,9 +30,15 @@ StatusPage::StatusPage(QSettings& settings,reporting::Discord& discord,QWidget* 
     auto layout=new QVBoxLayout(this); layout->setContentsMargins(0,0,0,0);
     auto tabs=new QTabWidget; tabs->setObjectName("status-tabs"); layout->addWidget(tabs);
     auto activity=new QWidget; auto activity_layout=new QVBoxLayout(activity); activity_layout->setContentsMargins(0,4,0,0);
+    activity_layout_=activity_layout;
+    upcoming_card_=new QWidget; upcoming_card_->setObjectName("card");
+    auto upcoming_layout=new QVBoxLayout(upcoming_card_); upcoming_layout->setContentsMargins(10,8,10,8); upcoming_layout->setSpacing(3);
+    auto upcoming_title=new QLabel("Up next"); upcoming_title->setObjectName("title"); upcoming_layout->addWidget(upcoming_title);
     upcoming_=new QLabel; upcoming_->setObjectName("upcoming-work"); upcoming_->setTextFormat(Qt::PlainText);
-    upcoming_->setWordWrap(true); upcoming_->hide(); activity_layout->addWidget(upcoming_);
+    upcoming_->setWordWrap(true); upcoming_layout->addWidget(upcoming_);
+    upcoming_card_->hide(); activity_layout->addWidget(upcoming_card_);
     log_=new QPlainTextEdit; log_->setObjectName("activity-log"); log_->setReadOnly(true); log_->setMaximumBlockCount(100);
+    log_->setPlaceholderText("Activity will appear here when Aurex starts.");
     if (!log_path_.isEmpty()) {
         QFile file(log_path_);
         if (file.open(QIODevice::ReadOnly)) {
@@ -37,7 +47,24 @@ StatusPage::StatusPage(QSettings& settings,reporting::Discord& discord,QWidget* 
         }
     }
     activity_layout->addWidget(log_,1);
-    auto log_buttons=new QHBoxLayout; log_buttons->addStretch(); auto clear=new QPushButton("Clear log"); log_buttons->addWidget(clear); activity_layout->addLayout(log_buttons);
+    auto log_buttons=new QHBoxLayout;
+    auto latest=new QPushButton("Jump to latest");
+    auto copy=new QPushButton("Copy log");
+    auto clear=new QPushButton("Clear log");
+    log_buttons->addWidget(latest); log_buttons->addStretch(); log_buttons->addWidget(copy); log_buttons->addWidget(clear);
+    activity_layout->addLayout(log_buttons);
+    auto* scrollbar=log_->verticalScrollBar();
+    const auto update_log_buttons=[this,scrollbar,latest,copy,clear] {
+        const bool has_log=!log_->document()->isEmpty();
+        latest->setEnabled(scrollbar->value()<scrollbar->maximum());
+        copy->setEnabled(has_log); clear->setEnabled(has_log);
+    };
+    connect(log_,&QPlainTextEdit::textChanged,this,update_log_buttons);
+    connect(scrollbar,&QScrollBar::valueChanged,this,update_log_buttons);
+    connect(scrollbar,&QScrollBar::rangeChanged,this,update_log_buttons);
+    connect(latest,&QPushButton::clicked,this,[scrollbar] { scrollbar->setValue(scrollbar->maximum()); });
+    connect(copy,&QPushButton::clicked,this,[this] { QApplication::clipboard()->setText(reporting::redact(log_->toPlainText())); });
+    update_log_buttons();
     connect(clear,&QPushButton::clicked,this,[this] {
         log_->clear();
         if (!log_path_.isEmpty()) { QFile file(log_path_); file.open(QIODevice::WriteOnly|QIODevice::Truncate); }
@@ -93,7 +120,10 @@ StatusPage::StatusPage(QSettings& settings,reporting::Discord& discord,QWidget* 
     live_honey->setToolTip("Starts a fresh live message each time gathering in a field or conversion begins, then updates it every 5 seconds. Other activities do not start a message.");
     form->addWidget(live_honey);
     auto delivery=new QLabel; delivery->setObjectName("discord-delivery"); delivery->setWordWrap(true); delivery->setTextFormat(Qt::PlainText); form->addWidget(delivery);
-    form->addStretch(); tabs->addTab(panel,"Discord");
+    form->addStretch();
+    auto discord_scroll=new QScrollArea; discord_scroll->setWidgetResizable(true); discord_scroll->setWidget(panel);
+    tabs->addTab(discord_scroll,"Discord");
+    add_page_reveal(tabs);
     reporting::DiscordSettings initial;
     initial.enabled=settings.value("discord/enabled",false).toBool(); initial.webhook=settings.value("discord/webhook").toString();
     initial.report_channel=settings.value("discord/reportChannel").toString();report_channel_->setText(initial.report_channel);
@@ -235,6 +265,8 @@ void StatusPage::activity(const ActivityStatus& status) {
 void StatusPage::clear_activity() {
     activity_={};
 }
+void StatusPage::add_activity_summary(QWidget* card) { activity_layout_->insertWidget(0,card); }
+bool StatusPage::showing_activity() const { return log_->isVisible(); }
 void StatusPage::event(const ActivityStatus& status,const QImage& screenshot) {
     if (status.empty()) return;
     log(QString::fromStdString(status.text()));
@@ -265,9 +297,9 @@ void StatusPage::upcoming(const extensions::WorkSnapshot& snapshot,Time now,cons
         } else reason="ready";
         lines.append(QString::fromStdString(offer.work.label)+" — "+reason);
     }
-    const auto text=lines.isEmpty()?QString{}:"Upcoming work\n"+lines.join('\n');
+    const auto text=lines.join('\n');
     if (upcoming_->text()!=text) upcoming_->setText(text);
-    upcoming_->setVisible(!text.isEmpty());
+    upcoming_card_->setVisible(!text.isEmpty());
 }
 QString StatusPage::recent_log(int count) const {
     const auto lines=log_->toPlainText().split('\n');

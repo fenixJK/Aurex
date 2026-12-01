@@ -11,13 +11,15 @@ Navigation::Navigation(QWidget* parent): QWidget(parent) {
     auto shell=new QVBoxLayout(this); shell->setContentsMargins(0,0,0,0);
     scroll_=new QScrollArea; scroll_->setWidgetResizable(true); scroll_->setFrameShape(QFrame::NoFrame);
     scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    auto contents=new QWidget; layout_=new QVBoxLayout(contents); scroll_->setWidget(contents); shell->addWidget(scroll_);
+    auto contents=new QWidget; contents->setObjectName("navigation-list");
+    layout_=new QVBoxLayout(contents); scroll_->setWidget(contents); shell->addWidget(scroll_);
     layout_->setContentsMargins(0,0,0,0); layout_->setSpacing(3); layout_->setSizeConstraint(QLayout::SetMinAndMaxSize); layout_->addStretch();
 }
 void Navigation::addItem(const QString& title) { insertItem(count(),title); }
 void Navigation::insertItem(int index,const QString& title) {
     if (index<0 || index>count()) return;
     auto button=new QPushButton(title); button->setObjectName("navigation"); button->setCheckable(true); button->setAutoExclusive(true);
+    button->setCursor(Qt::PointingHandCursor);
     layout_->insertWidget(index+(module_start_>=0 && index>=module_start_?1:0),button); buttons_.insert(buttons_.begin()+index,button);
     button->show();
     if (current_>=index) ++current_;
@@ -27,8 +29,8 @@ void Navigation::insertItem(int index,const QString& title) {
 void Navigation::setModuleStart(int index) {
     if (separator_) { layout_->removeWidget(separator_); delete separator_; }
     module_start_=index;
-    separator_=new QLabel; separator_->setObjectName("navigation-separator");
-    separator_->setFixedHeight(12); layout_->insertWidget(index,separator_);
+    separator_=new QLabel("Enabled modules"); separator_->setObjectName("navigation-separator");
+    layout_->insertWidget(index,separator_);
     updateSeparator();
 }
 void Navigation::updateSeparator() {

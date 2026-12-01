@@ -6,6 +6,7 @@
 #include <QClipboard>
 #include <QJsonArray>
 #include "command_form.hpp"
+#include "controls.hpp"
 #include "module_plot.hpp"
 #include "module_metrics.hpp"
 #include "navigation.hpp"
@@ -47,6 +48,16 @@ QLabel* text(const QString& value,const char* role=nullptr) {
     auto label=new QLabel(value); label->setTextFormat(Qt::PlainText); label->setWordWrap(true);
     if (role) label->setObjectName(role); return label;
 }
+class SaveNotice final : public QLabel {
+    QTimer timer_;
+public:
+    SaveNotice():QLabel() {
+        setObjectName("saved-note");
+        timer_.setSingleShot(true);
+        connect(&timer_,&QTimer::timeout,this,&QLabel::clear);
+    }
+    void saved() { setText("Saved ✓"); timer_.start(1800); }
+};
 
 }
 struct ExtensionsUi::Page {
@@ -55,16 +66,18 @@ struct ExtensionsUi::Page {
     QWidget* content{};
     QWidget* row{};
     QLabel* feedback{};
+    SaveNotice* saved{};
     QLabel* error{};
     QLabel* warning{};
-    QPushButton* enabled{};
+    app::Toggle* enabled{};
     QPushButton* open{};
     extensions::Settings baseline,persisted;
     QLabel* status{};
     ModulePlot* plot{};
     QLabel* plot_status{};
     std::vector<QPushButton*> plot_commands,plot_exports;
-    std::map<std::string,QLabel*> summaries;
+    struct Summary { QLabel* label; QToolButton* disclosure; };
+    std::map<std::string,Summary> summaries;
     ModuleMetrics* metrics{};
     bool active{};
     std::optional<bool> busy;
@@ -93,6 +106,8 @@ ExtensionsUi::ExtensionsUi(Navigation* navigation,QStackedWidget* pages,QString 
     : QObject(pages),host_(state_file,busy,std::move(failure_handler)),navigation_(navigation),pages_(pages),roots_{std::move(bundled),user_root},user_root_(std::move(user_root)),busy_(std::move(busy)),tool_factory_(std::move(tool_factory)),page_factory_(std::move(page_factory)),launch_(std::move(launch)),picker_(std::move(picker)),order_file_(state_file+".order.json") {
     memory_cleanup_=new QTimer(this); memory_cleanup_->setSingleShot(true);
     connect(memory_cleanup_,&QTimer::timeout,this,[this] { if(!busy_()) release_unused_memory(); });
+    page_cleanup_=new QTimer(this); page_cleanup_->setSingleShot(true);
+    connect(page_cleanup_,&QTimer::timeout,this,[this] { retained_page_.clear(); release_hidden_pages(); });
     QSettings order_settings(order_file_,app::json_settings_format());
     for (const auto& id:order_settings.value("modules/order").toStringList()) order_.push_back(id.toStdString());
     if (order_settings.status()!=QSettings::NoError) throw std::runtime_error("Could not read the module run order.");
@@ -101,8 +116,12 @@ ExtensionsUi::ExtensionsUi(Navigation* navigation,QStackedWidget* pages,QString 
     auto scroll=new QScrollArea; scroll->setWidgetResizable(true); scroll->setFrameShape(QFrame::NoFrame);
     manager_=scroll;
     auto contents=new QWidget; scroll->setWidget(contents);
-    auto layout=new QVBoxLayout(contents); layout->setContentsMargins(12,10,12,10); layout->setSpacing(8);
+    auto layout=new QVBoxLayout(contents); layout->setContentsMargins(16,14,16,12); layout->setSpacing(8);
     auto heading=new QHBoxLayout; heading->addWidget(text("Modules","heading"),1);
+    auto extensions=new QPushButton("Extensions");
+    auto menu=new QMenu(extensions); extensions->setMenu(menu);
+    install_=menu->addAction("Install module…"); reload_=menu->addAction("Reload modules");
+    heading->addWidget(extensions);
     auto presets=new QPushButton("Presets…"); heading->addWidget(presets);
     connect(presets,&QPushButton::clicked,this,[this,state_file] {
         // A starting point copies the current setup. Flush pending widget edits
@@ -134,32 +153,35 @@ ExtensionsUi::ExtensionsUi(Navigation* navigation,QStackedWidget* pages,QString 
         },busy_,[this] { if (!busy_()) apply_settings(); return host_.starter_presets(); });
     });
     layout->addLayout(heading);
-    layout->addWidget(text("Enabled modules appear in the sidebar and run together.","muted"));
-    message_=text({},"muted"); layout->addWidget(message_);
-    auto order_label=text("Run order · drag to rearrange","muted"); layout->addWidget(order_label);
+    layout->addWidget(text("Turn on the modules you want to use.","muted"));
+    message_=text({},"muted"); message_->hide(); layout->addWidget(message_);
+    priority_card_=new QWidget; priority_card_->setObjectName("card"); layout->addWidget(priority_card_);
+    auto priority_layout=new QVBoxLayout(priority_card_); priority_layout->setContentsMargins(10,7,10,5); priority_layout->setSpacing(3);
+    auto priority_heading=new QHBoxLayout;
+    priority_heading->setSpacing(12);
+    priority_heading->addWidget(text("Run priority","title"));
+    priority_heading->addWidget(text("Drag to reorder · Highest priority on the left","muted"),1);
+    priority_layout->addLayout(priority_heading);
     order_list_=new QTabBar; order_list_->setObjectName("module-run-order");
     order_list_->setMovable(true); order_list_->setExpanding(false); order_list_->setDrawBase(false);
     order_list_->setUsesScrollButtons(true); order_list_->setElideMode(Qt::ElideNone); order_list_->setFixedHeight(34);
     order_list_->setCursor(Qt::OpenHandCursor); order_list_->setAccessibleName("Module run order");
-    order_list_->setToolTip("Drag a module left or right. Earlier modules run first when several are ready; gather interrupt still applies."); layout->addWidget(order_list_);
+    order_list_->setToolTip("Drag a module left or right. Urgent work can still run first.");
+    priority_layout->addWidget(order_list_);
     connect(order_list_,&QTabBar::tabMoved,this,[this] {
         if (!busy_()) perform([&] { set_run_order(run_order()); });
     });
     auto sections=new QWidget; list_=new QVBoxLayout(sections); list_->setContentsMargins(0,0,0,0); list_->setSpacing(6); list_->addStretch(); layout->addWidget(sections);
-    auto tools=new QWidget; auto toolbar=new QHBoxLayout(tools); toolbar->setContentsMargins(0,0,0,0);
-    install_=new QPushButton("Install module"); reload_=new QPushButton("Reload modules");
-    toolbar->addWidget(install_); toolbar->addWidget(reload_); toolbar->addStretch(); layout->addWidget(tools);
-    install_->setToolTip("Install a trusted Lua extension package.");
     layout->addStretch(); pages_->addWidget(manager_); navigation_->addItem("Modules"); navigation_->setModuleStart(navigation_->count());
-    connect(reload_,&QPushButton::clicked,this,[this] {
+    connect(reload_,&QAction::triggered,this,[this] {
         if(busy_()) return;
         reload_->setText("Reloading…"); reload_->setEnabled(false);
         QTimer::singleShot(0,this,[this] {
             const bool loaded=perform([this] { apply_settings(); scan(); }); reload_->setText("Reload modules"); reload_->setEnabled(!busy_());
-            if(loaded && host_.diagnostics().empty()) message_->setText("Packages reloaded.");
+            if(loaded && host_.diagnostics().empty()) { message_->setText("Modules reloaded."); message_->show(); }
         });
     });
-    connect(install_,&QPushButton::clicked,this,[this] {
+    connect(install_,&QAction::triggered,this,[this] {
         if (busy_()) return;
         auto source=QFileDialog::getExistingDirectory(manager_,"Choose extension package folder"); if (source.isEmpty() || busy_()) return;
         const bool installed=perform([&] {
@@ -169,8 +191,12 @@ ExtensionsUi::ExtensionsUi(Navigation* navigation,QStackedWidget* pages,QString 
         });
         if (installed) scan();
     });
-    connect(pages_,&QStackedWidget::currentChanged,this,[this] {
-        show_page(); QTimer::singleShot(0,this,[this] { release_hidden_pages(); });
+    connect(pages_,&QStackedWidget::currentChanged,this,[this,previous=QPointer<QWidget>(pages_->currentWidget())]() mutable {
+        if (previous && previous->property("feature-id").isValid()) retained_page_=previous;
+        previous=pages_->currentWidget();
+        show_page();
+        QTimer::singleShot(0,this,[this] { release_hidden_pages(retained_page_); });
+        page_cleanup_->start(1500);
     });
     scan();
 }
@@ -183,6 +209,7 @@ void ExtensionsUi::replace_providers(const RegisterProviders& registration) {
 bool ExtensionsUi::perform(const std::function<void()>& action) {
     bool success=true;
     try { action(); message_->clear(); } catch (const std::exception& e) { message_->setText(e.what()); success=false; }
+    message_->setVisible(!message_->text().isEmpty());
     reconcile(); refresh_list(); show_page(); return success;
 }
 void ExtensionsUi::scan() {
@@ -197,6 +224,7 @@ void ExtensionsUi::scan() {
     host_.discover(roots_); reconcile(); refresh_list();
     if (extension_pages_.contains(selected.toStdString())) navigation_->setCurrentRow(pages_->indexOf(extension_pages_.at(selected.toStdString())->widget));
     QStringList errors; for (const auto& message : host_.diagnostics()) errors.append(q(message)); message_->setText(errors.join("\n"));
+    message_->setVisible(!errors.isEmpty());
     show_page();
 }
 void ExtensionsUi::refresh_list() {
@@ -208,19 +236,25 @@ void ExtensionsUi::refresh_list() {
     }
     for (const auto& [id,page] : extension_pages_) {
         const auto& entry=host_.entries().at(id);
-        QSignalBlocker blocked(page->enabled); page->enabled->setChecked(entry.requested); page->enabled->setText(entry.requested?"Disable":"Enable");
+        QSignalBlocker blocked(page->enabled); page->enabled->setChecked(entry.requested);
         page->enabled->setEnabled(!busy_());
-        page->open->setVisible(entry.requested);
+        page->open->setEnabled(entry.requested);
+        page->open->setToolTip(entry.requested?QString{}:"Enable this module to open its settings.");
         const auto index=pages_->indexOf(page->widget);
         if (!entry.requested && pages_->currentWidget()==page->widget) navigation_->setCurrentRow(pages_->indexOf(manager_));
         navigation_->setItemVisible(index,entry.requested);
         const auto commands=entry.commands();
-        page->status->setText(!entry.issue.empty()?"Setup needed":!entry.active()?"Off":entry.participation()?"Scheduled":std::any_of(commands.begin(),commands.end(),[](const auto& command) { return command.launches; })?"Manual tools":"Connected service");
+        page->status->setText(!entry.requested?QString{}:!entry.issue.empty()?"Setup needed":entry.participation()?"Runs automatically":
+            std::any_of(commands.begin(),commands.end(),[](const auto& command) { return command.launches; })?"Run on demand":"Connected service");
         page->status->setToolTip(q(entry.issue));
         if (page->error) { page->error->setText(q(entry.issue)); page->error->setVisible(!entry.issue.empty()); }
-        const auto summaries=entry.setting_summaries();
-        for (const auto& [key,label]:page->summaries) {
-            const auto found=summaries.find(key); label->setText(found==summaries.end()?QString{}:q(found->second)); label->setVisible(!label->text().isEmpty());
+        if (!page->summaries.empty()) {
+            const auto summaries=entry.setting_summaries();
+            for (const auto& [key,summary]:page->summaries) {
+                const auto found=summaries.find(key);
+                summary.label->setText(found==summaries.end()?QString{}:q(found->second));
+                summary.label->setVisible(!summary.label->text().isEmpty() && (!summary.disclosure || !summary.disclosure->isChecked()));
+            }
         }
         if (page->warning) {
             QStringList messages;
@@ -252,36 +286,45 @@ void ExtensionsUi::refresh_list() {
                 if (q(entry.id)==selected) order_list_->setCurrentIndex(index);
             }
         }
-        order_list_->setVisible(order_list_->count()>1);
-    } catch (const std::exception&) { order_list_->hide(); }
+        priority_card_->setVisible(order_list_->count()>1);
+    } catch (const std::exception&) { priority_card_->hide(); }
 }
 void ExtensionsUi::reconcile() {
     const QSignalBlocker blocked(pages_);
     const auto selected=pages_->currentWidget()?pages_->currentWidget()->property("feature-id").toString():QString{};
-    std::map<std::string,extensions::Settings> drafts;
     for (auto it=extension_pages_.begin();it!=extension_pages_.end();) {
         const auto found=host_.entries().find(it->first);
-        if (found==host_.entries().end() || found->second.active()!=it->second->active) {
-            if (found!=host_.entries().end()) drafts.emplace(it->first,it->second->read(found->second.manifest));
+        if (found==host_.entries().end()) {
             const auto index=pages_->indexOf(it->second->widget); pages_->removeWidget(it->second->widget); navigation_->removeItem(index);
             list_->removeWidget(it->second->row); it->second->row->hide(); it->second->row->deleteLater();
             it->second->widget->hide(); it->second->widget->deleteLater(); it=extension_pages_.erase(it);
-        } else ++it;
+            continue;
+        }
+        auto& page=*it->second;
+        if (found->second.active()!=page.active) {
+            release_page(it->first,false);
+            page.persisted=found->second.settings;
+            page.active=found->second.active();
+        }
+        ++it;
     }
     for (const auto& [id,entry] : host_.entries()) {
         if (extension_pages_.contains(id)) continue;
-        const auto& saved_values=drafts.contains(id)?drafts.at(id):entry.settings;
-        auto page=std::make_unique<Page>(); page->active=entry.active(); page->baseline=saved_values; page->persisted=entry.settings;
+        auto page=std::make_unique<Page>(); page->active=entry.active(); page->baseline=entry.settings; page->persisted=entry.settings;
         page->row=new QWidget; page->row->setObjectName("feature-card"); page->row->setProperty("feature-id",q(id));
-        auto header=new QHBoxLayout(page->row); header->setContentsMargins(8,5,8,5);
-        auto description=new QHBoxLayout; description->addWidget(text(q(entry.manifest.name),"title")); description->addStretch(); header->addLayout(description,1);
-        page->enabled=new QPushButton(entry.requested?"Disable":"Enable"); page->enabled->setCheckable(true); page->enabled->setObjectName("feature-enabled"); page->enabled->setChecked(entry.requested);
-        page->status=text({},"muted"); description->addWidget(page->status); header->addWidget(page->enabled);
+        auto header=new QHBoxLayout(page->row); header->setContentsMargins(10,3,10,3);
+        auto name=text(q(entry.manifest.name),"title"); name->setToolTip(q(entry.manifest.description));
+        header->addWidget(name,1);
+        page->status=text({},"muted"); header->addWidget(page->status);
+        page->enabled=new app::Toggle(QString{}); page->enabled->setObjectName("feature-enabled"); page->enabled->setChecked(entry.requested);
+        page->enabled->setAccessibleName("Enable "+q(entry.manifest.name));
+        page->enabled->setFixedWidth(page->enabled->sizeHint().width());
+        header->addWidget(page->enabled);
         page->open=new QPushButton("Settings"); header->addWidget(page->open);
         connect(page->open,&QPushButton::clicked,this,[this,id] { navigation_->setCurrentRow(pages_->indexOf(extension_pages_.at(id)->widget)); });
         auto scroll=new QScrollArea; scroll->setWidgetResizable(true); scroll->setFrameShape(QFrame::NoFrame);
         page->widget=scroll; scroll->setObjectName("feature-settings"); scroll->setProperty("feature-id",q(id));
-        connect(page->enabled,&QPushButton::toggled,this,[this,id](bool on) {
+        connect(page->enabled,&QCheckBox::toggled,this,[this,id](bool on) {
             if (busy_()) { refresh_list(); return; }
             perform([this,id,on] { enable_module(id,on); });
         });
@@ -307,8 +350,13 @@ void ExtensionsUi::show_page() {
     if (!found->second->error) build_page(id);
     render_page(id);
 }
-void ExtensionsUi::release_hidden_pages() {
-    for (const auto& [id,page]:extension_pages_) if(page->widget!=pages_->currentWidget()) release_page(id);
+void ExtensionsUi::release_hidden_pages(QWidget* retained) {
+    for (const auto& [id,page]:extension_pages_) {
+        if (page->widget==pages_->currentWidget()) continue;
+        // Keep a clean page ready for a quick return. Pending edits still save on departure.
+        if (page->widget==retained && page->save && !page->save->isActive() && host_.entries().at(id).requested) continue;
+        release_page(id);
+    }
 }
 bool ExtensionsUi::release_page(const std::string& id,bool save) {
     auto& page=extension_pages_.at(id);
@@ -327,7 +375,7 @@ bool ExtensionsUi::release_page(const std::string& id,bool save) {
     const auto values=page->read(entry.manifest);
     if (save && !busy_() && values!=entry.settings) {
         try { host_.configure(id,values); }
-        catch (const std::exception& e) { message_->setText(QString::fromUtf8(e.what())); return false; }
+        catch (const std::exception& e) { message_->setText(QString::fromUtf8(e.what())); message_->show(); return false; }
     }
     page->baseline=values;
     for(const auto& [key,control]:page->controls)
@@ -344,8 +392,9 @@ bool ExtensionsUi::release_page(const std::string& id,bool save) {
     page->save->stop(); page->save=nullptr;
     for (auto* dialog:page->dialogs) dialog->deleteLater();
     page->dialogs.clear(); page->controls.clear(); page->ordered_rows.clear(); page->busy.reset();
+    page->saved=nullptr;
     page->tool=nullptr; page->content=nullptr; page->feedback=nullptr; page->error=nullptr; page->warning=nullptr; page->plot=nullptr; page->plot_status=nullptr; page->plot_commands.clear(); page->plot_exports.clear(); page->summaries.clear(); page->metrics=nullptr;
-    connect(body,&QObject::destroyed,memory_cleanup_,[this] { memory_cleanup_->start(0); });
+    connect(body,&QObject::destroyed,memory_cleanup_,[this] { memory_cleanup_->start(500); });
     scroll->takeWidget()->deleteLater();
     return true;
 }
@@ -355,8 +404,9 @@ void ExtensionsUi::build_page(const std::string& id) {
     const auto& entry=host_.entries().at(id);
     const auto& saved_values=page->baseline;
     auto body=new QWidget; scroll->setWidget(body);
-    auto layout=new QVBoxLayout(body); layout->setContentsMargins(12,10,12,10); layout->setSpacing(8);
+    auto layout=new QVBoxLayout(body); layout->setContentsMargins(16,14,16,12); layout->setSpacing(8);
     auto title=new QHBoxLayout; title->addWidget(text(q(entry.manifest.name),"heading"),1);
+    page->saved=new SaveNotice; title->addWidget(page->saved);
     layout->addLayout(title);
     page->feedback=text({},"muted"); page->feedback->hide(); layout->addWidget(page->feedback);
     const bool dense=entry.manifest.page && entry.manifest.page->compact;
@@ -376,11 +426,13 @@ void ExtensionsUi::build_page(const std::string& id) {
         const auto field=std::find_if(settings.begin(),settings.end(),[&](const auto& f) { return f.id==id; });
         return field->hidden;
     });
-    std::erase_if(sections,[](const auto& section) { return section.settings.empty() && !section.metrics && section.description.empty() && section.tool.empty(); });
+    std::erase_if(sections,[](const auto& section) {
+        return section.settings.empty() && !section.metrics && section.description.empty() && section.tool.empty() && !section.summary_card;
+    });
     std::map<std::string,CollectionEditor*> collections;
     for (const auto& section:sections) if(!section.collection.empty() && !collections.contains(section.collection)) {
         const auto& field=*std::find_if(entry.manifest.settings.begin(),entry.manifest.settings.end(),[&](const auto& f) { return f.id==section.collection; });
-        auto editor=collection_control(field.choices,std::get<SettingSelection>(saved_values.at(field.id)),field.label);
+        auto editor=collection_control(field.choices,std::get<SettingSelection>(saved_values.at(field.id)),field.label,field.id=="fields");
         if(page->field_choices.contains(field.id)) editor->select(page->field_choices.at(field.id));
         page->field_choices[field.id]=editor->current();
         collections[field.id]=editor;
@@ -399,6 +451,7 @@ void ExtensionsUi::build_page(const std::string& id) {
             });
             auto* feedback=extension_pages_.at(id)->feedback;
             feedback->setText(success?QString{}:message_->text()); feedback->setVisible(!success);
+            if (success) extension_pages_.at(id)->saved->saved();
         };
         editor->restore=[this,id,collection=field.id](const std::string& choice) {
             const auto& manifest=host_.entries().at(id).manifest;
@@ -414,6 +467,7 @@ void ExtensionsUi::build_page(const std::string& id) {
                     if(!controls.contains(key)) {extension_pages_.at(id)->baseline[key]=field.initial;continue;}
                     write_setting_value(controls.at(key),field,field.initial);
                 }
+            if (auto* save=extension_pages_.at(id)->save) save->start(0);
         };
     }
     std::map<std::string,QVBoxLayout*> tools;
@@ -519,20 +573,29 @@ void ExtensionsUi::build_page(const std::string& id) {
             page->controls[field.id]=priority;
         }
         auto section_layout=new QVBoxLayout(group); section_layout->setContentsMargins(0,0,0,0); section_layout->setSpacing(ordered?1:5);
+        auto summary=text({},"section-summary"); summary->hide();
+        QToolButton* disclosure{};
         if (section.collapsed) {
-            auto toggle=new QToolButton;
-            toggle->setObjectName("module-toggle-"+q(section.id)); toggle->setText(q(section.title));
-            toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); toggle->setArrowType(Qt::RightArrow);
-            toggle->setCheckable(true); section_layout->addWidget(toggle);
+            auto toggle=new app::DisclosureButton(q(section.title)); disclosure=toggle;
+            toggle->setObjectName("module-toggle-"+q(section.id));
+            auto heading=new QHBoxLayout;
+            heading->addWidget(toggle); heading->addWidget(summary,1); heading->addStretch();
+            section_layout->addLayout(heading);
             auto body=new QWidget; section_layout->addWidget(body); body->hide();
-            connect(toggle,&QToolButton::toggled,body,[body,toggle](bool open) {
-                body->setVisible(open); toggle->setArrowType(open?Qt::DownArrow:Qt::RightArrow);
+            connect(toggle,&QToolButton::toggled,body,[body,summary](bool open) {
+                body->setVisible(open); summary->setVisible(!open && !summary->text().isEmpty());
             });
             section_layout=new QVBoxLayout(body); section_layout->setContentsMargins(0,0,0,0); section_layout->setSpacing(8);
+        } else if (section.summary_card) {
+            group->setProperty("summary-card",true);
+            section_layout->setContentsMargins(10,7,10,7); section_layout->setSpacing(3);
+            section_layout->addWidget(text(q(section.title),"title"));
+            section_layout->addWidget(summary);
         } else if (!compact && !std::any_of(commands.begin(),commands.end(),[&](const auto& command) {return command.plot && command.tool==section.tool;}) && !section.title.empty() && section.title!=section.tab && !section.row && !(section.settings.size()==1 && collections.contains(section.settings.front()))) section_layout->addWidget(text(q(section.title),"section-heading"));
         if (!section.description.empty() && !(section.settings.size()==1 && collections.contains(section.settings.front()))) section_layout->addWidget(text(q(section.description),"muted"));
         if (!section.settings.empty()) {
             auto settings=new QWidget; auto settings_layout=new QVBoxLayout(settings);
+            if (section.summary_card) settings->setObjectName("summary-controls");
             settings_layout->setContentsMargins(0,0,0,0); settings_layout->setSpacing(6);
             auto form=new QGridLayout; form->setVerticalSpacing(dense?4:6); form->setHorizontalSpacing(8);
             const bool inline_labels=section.inline_labels && !section.row && !selection_only;
@@ -612,9 +675,9 @@ void ExtensionsUi::build_page(const std::string& id) {
             }
             settings_layout->addLayout(form); section_layout->addWidget(settings);
         }
-        auto summary=text({},"section-summary"); summary->hide();
         if (ordered) summary->setContentsMargins(28,0,0,0);
-        page->summaries[section.id]=summary; section_layout->addWidget(summary);
+        page->summaries[section.id]={summary,disclosure};
+        if (!disclosure && !section.summary_card) section_layout->addWidget(summary);
         if (section.metrics) { page->metrics=new ModuleMetrics; section_layout->addWidget(page->metrics); }
         if(ordered) ordered->add(group,priority);
         else if(!section.collection.empty()) collections.at(section.collection)->addSection(section.choice,group);
@@ -662,7 +725,7 @@ void ExtensionsUi::build_page(const std::string& id) {
     if (tool_factory_) if (auto* tool=tool_factory_(id,page->widget)) {
         page->tool=tool;
         const auto name=tool->windowTitle().isEmpty()?std::string("Tool"):tool->windowTitle().toStdString();
-        auto body=tool_panel(name,true);
+        auto body=tool_panel(name,true,title);
         body->parentWidget()->setFixedSize(560,340);
         body->addWidget(tool,1);
     }
@@ -708,6 +771,7 @@ void ExtensionsUi::build_page(const std::string& id) {
         const bool success=perform([&] { host_.configure(id,std::move(values)); });
         auto* feedback=extension_pages_.at(id)->feedback;
         feedback->setText(success?QString{}:message_->text()); feedback->setVisible(!success);
+        if (success) extension_pages_.at(id)->saved->saved();
     });
     const auto changed=[save,this,id] {
         extension_pages_.at(id)->update_conditions(host_.entries().at(id).manifest,busy_());
@@ -732,6 +796,7 @@ void ExtensionsUi::build_page(const std::string& id) {
             if(bar->tabText(i)==page->tabs[index]) {bar->setCurrentIndex(i);break;}
         ++index;
     }
+    if (page_tabs) app::add_page_reveal(page_tabs);
     for(auto* toggle:body->findChildren<QToolButton*>())
         if(page->expanded.contains(toggle->objectName())) toggle->setChecked(page->expanded.at(toggle->objectName()));
     for(const auto& [key,editor]:collections) editor->selected=[this,id,key,editor,body,scroll] {

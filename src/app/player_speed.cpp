@@ -32,6 +32,7 @@ PlayerSpeed::PlayerSpeed(QSettings& settings,QWidget* parent):QWidget(parent),se
     auto row=new QHBoxLayout;
     row->addWidget(new QLabel("Base move speed"));
     base_=new SpeedInput; base_->setObjectName("base-move-speed");
+    setFocusProxy(base_);
     base_->setDecimals(3); base_->setRange(0,200); base_->setKeyboardTracking(false);
     base_->setToolTip("Your displayed Movespeed without temporary speed buffs, including permanent equipment bonuses. Update it after changing equipment or hive bonuses.");
     bool ok=false; const auto saved=settings_.value(key).toDouble(&ok);

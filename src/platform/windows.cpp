@@ -316,4 +316,8 @@ public:
 };
 }
 std::unique_ptr<Desktop> make_desktop() { return std::make_unique<WindowsDesktop>(); }
+bool desktop_allows_motion() {
+    BOOL enabled=FALSE;
+    return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0) && enabled;
+}
 }

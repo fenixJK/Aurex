@@ -315,4 +315,5 @@ public:
 };
 }
 std::unique_ptr<Desktop> make_desktop() { return std::make_unique<MacDesktop>(); }
+bool desktop_allows_motion() { return ![[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion]; }
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include "core/module_host/routine_run.hpp"
 #include <QObject>
+#include <QPointer>
 #include <functional>
 
 class QStackedWidget;
@@ -10,6 +11,7 @@ class QLabel;
 class QPushButton;
 class QTabBar;
 class QTimer;
+class QAction;
 namespace hive {
 class Navigation;
 class ExtensionsUi final : public QObject {
@@ -67,14 +69,17 @@ private:
     QWidget* manager_{};
     QVBoxLayout* list_{};
     QLabel* message_{};
-    QPushButton *reload_{}, *install_{};
+    QWidget* priority_card_{};
+    QAction *reload_{}, *install_{};
     QTimer* memory_cleanup_{};
+    QTimer* page_cleanup_{};
+    QPointer<QWidget> retained_page_;
     struct Page;
     std::map<std::string,std::unique_ptr<Page>> extension_pages_;
     void scan();
     void reconcile();
     void show_page();
-    void release_hidden_pages();
+    void release_hidden_pages(QWidget* retained=nullptr);
     bool release_page(const std::string& id,bool save=true);
     void build_page(const std::string& id);
     void render_page(const std::string& id);

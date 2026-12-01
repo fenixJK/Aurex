@@ -41,4 +41,5 @@ public:
     }
 };
 std::unique_ptr<Desktop> make_desktop();
+bool desktop_allows_motion();
 }

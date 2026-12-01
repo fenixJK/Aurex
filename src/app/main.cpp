@@ -56,6 +56,7 @@
 #include <QSignalBlocker>
 #include <QLineEdit>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QDateTime>
 #include <QDir>
 #include <QDesktopServices>
@@ -83,6 +84,25 @@ QLabel* label(const QString& text, const char* role=nullptr) {
     if (role) result->setObjectName(role);
     return result;
 }
+class ActivityPreview final : public QLabel {
+    QString detail_;
+    void elide() { setText(fontMetrics().elidedText(detail_,Qt::ElideRight,contentsRect().width())); }
+public:
+    ActivityPreview() {
+        setObjectName("muted");
+        setTextFormat(Qt::PlainText);
+        setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    }
+    void set_detail(const QString& detail) {
+        setToolTip(detail);
+        detail_=detail.simplified();
+        elide();
+    }
+protected:
+    void resizeEvent(QResizeEvent* event) override { QLabel::resizeEvent(event); elide(); }
+};
+enum class SetupStep { ready, permissions, move_speed, modules };
+
 QWidget* card(QVBoxLayout* parent) {
     auto widget=new QWidget; widget->setObjectName("card"); parent->addWidget(widget); return widget;
 }
@@ -311,10 +331,12 @@ class Window final : public QMainWindow {
 
 public:
     explicit Window(const QString& data):settings_(QDir(data).filePath("settings.json"),hive::app::json_settings_format()) {
-        setWindowTitle(QGuiApplication::applicationDisplayName()); setFixedSize(740,550);
-        setWindowFlag(Qt::WindowMaximizeButtonHint,false); setWindowFlag(Qt::WindowFullscreenButtonHint,false);
+        setWindowTitle(QGuiApplication::applicationDisplayName());
+        setFixedSize(820,590);
+        setWindowFlag(Qt::WindowMaximizeButtonHint,false);
+        setWindowFlag(Qt::WindowFullscreenButtonHint,false);
         auto root=new QWidget; auto shell=new QHBoxLayout(root); shell->setContentsMargins(0,0,0,0); shell->setSpacing(0); setCentralWidget(root);
-        auto sidebar=new QWidget; sidebar->setObjectName("sidebar"); sidebar->setFixedWidth(120); auto side=new QVBoxLayout(sidebar); side->setContentsMargins(8,12,8,10);
+        auto sidebar=new QWidget; sidebar->setObjectName("sidebar"); sidebar->setFixedWidth(140); auto side=new QVBoxLayout(sidebar); side->setContentsMargins(10,16,10,10);
         side->addWidget(label(QGuiApplication::applicationDisplayName(),"brand"));  side->addSpacing(10);
         auto navigation=new hive::Navigation; navigation->addItems({"Settings"}); side->addWidget(navigation,1);  shell->addWidget(sidebar);
         updates_=new hive::app::Updates(this,[this] {
@@ -324,24 +346,30 @@ public:
         side->addWidget(updates_->version_row());
         auto workspace=new QWidget; auto workspace_layout=new QVBoxLayout(workspace); workspace_layout->setContentsMargins(0,0,0,0); workspace_layout->setSpacing(0);
         auto pages=new QStackedWidget; workspace_layout->addWidget(pages,1); shell->addWidget(workspace,1);
-        auto session_bar=new QWidget; session_bar->setObjectName("session-bar"); auto bar=new QHBoxLayout(session_bar); bar->setContentsMargins(12,8,12,8); bar->setSpacing(6);
-        state_=label("Ready","title"); bar->addWidget(state_,1);
-        action_=label("Enable your features, then start the macro.","muted");
-        pause_=new QPushButton("Pause"); pause_->setEnabled(false); auto stop=new QPushButton("Stop · Esc"); stop->setObjectName("stop"); stop->setEnabled(false);
-        auto start_macro=new QPushButton("Start macro"); start_macro->setObjectName("primary");
+        auto session_bar=new QWidget; session_bar->setObjectName("session-bar"); auto bar=new QHBoxLayout(session_bar); bar->setContentsMargins(16,8,16,8); bar->setSpacing(8);
+        auto summary=new QVBoxLayout; summary->setSpacing(2);
+        state_=label("Ready","title"); state_->setWordWrap(false); summary->addWidget(state_);
+        auto preview=new ActivityPreview; summary->addWidget(preview);
+        bar->addLayout(summary,1);
+        action_=label({},"muted"); action_->setTextFormat(Qt::PlainText);
+        pause_=new QPushButton("Pause after task"); pause_->setMinimumWidth(pause_->sizeHint().width()); pause_->setText("Pause"); pause_->setEnabled(false);
+        auto stop=new QPushButton("Stop · Esc"); stop->setObjectName("stop"); stop->setEnabled(false);
+        auto start_macro=new QPushButton("Choose modules…"); start_macro->setObjectName("primary");
+        start_macro->setMinimumWidth(start_macro->sizeHint().width()); start_macro->setText("Start macro"); start_macro->setEnabled(false);
         bar->addWidget(start_macro); bar->addWidget(pause_); bar->addWidget(stop); workspace_layout->addWidget(session_bar);
-        auto page=[&](const QString& title,const QString& description) {
-            auto scroll=new QScrollArea; scroll->setWidgetResizable(true); scroll->setFrameShape(QFrame::NoFrame);
-            auto widget=new QWidget; scroll->setWidget(widget); auto layout=new QVBoxLayout(widget); layout->setContentsMargins(12,12,12,10); layout->setSpacing(8);
-            layout->addWidget(label(title,"heading")); if(!description.isEmpty()) layout->addWidget(label(description,"muted")); pages->addWidget(scroll); return layout;
-        };
-        auto run_routine=start_macro;
         auto player_speed=new hive::app::PlayerSpeed(settings_);
-        auto setup=page("Settings",{});
-        auto core_tabs=new QTabWidget; setup->addWidget(core_tabs);
-        auto player_panel=new QWidget; auto player_page=new QVBoxLayout(player_panel); player_page->setContentsMargins(0,8,0,0);
-        auto connection_panel=new QWidget; auto connection_page=new QVBoxLayout(connection_panel); connection_page->setContentsMargins(0,8,0,0);
-        core_tabs->addTab(player_panel,"Player && equipment"); core_tabs->addTab(connection_panel,"Connection");
+        auto settings_body=new QWidget; pages->addWidget(settings_body);
+        auto setup=new QVBoxLayout(settings_body); setup->setContentsMargins(16,14,16,12); setup->setSpacing(8);
+        setup->addWidget(label("Settings","heading"));
+        auto core_tabs=new QTabWidget; setup->addWidget(core_tabs,1);
+        const auto settings_tab=[core_tabs](const QString& name) {
+            auto scroll=new QScrollArea; scroll->setWidgetResizable(true); core_tabs->addTab(scroll,name);
+            auto body=new QWidget; scroll->setWidget(body);
+            auto layout=new QVBoxLayout(body); layout->setContentsMargins(0,6,4,2); layout->setSpacing(8);
+            return layout;
+        };
+        auto player_page=settings_tab("Player && equipment");
+        auto connection_page=settings_tab("Connection");
         native_modules_.accounts=std::make_shared<hive::features::accounts::Controller>(hive::features::accounts::Credentials{
             [this](const std::string& key) { return settings_.value("accounts/"+q(key)).toString(); },
             [this](const std::string& key,const QString& value) {
@@ -353,31 +381,32 @@ public:
         });
         native_modules_.accounts->suggested_server=[this] { return settings_.value("recovery/serverLink").toString(); };
         auto speed_card=new QVBoxLayout(card(player_page)); speed_card->setContentsMargins(10,10,10,10); speed_card->addWidget(player_speed);
-        auto equipment=new hive::app::EquipmentSettings(settings_); player_page->addWidget(equipment);
-        player_page->addWidget(hive::app::item_reserves(settings_,native_modules_.stock,player_panel),0,Qt::AlignLeft);
-        auto hotbar_warning=label({},"muted"); hotbar_warning->setWordWrap(true); hotbar_warning->hide(); player_page->addWidget(hotbar_warning);
+        auto equipment=new hive::app::EquipmentSettings(settings_);
         native_modules_.sprinklers=equipment->sprinklers();
         conversion_->configure(equipment->conversion()); session_.configure_conversion(conversion_);
         auto connection=new QVBoxLayout(card(connection_page)); connection->setContentsMargins(10,10,10,10);
+        connection->addWidget(label("Roblox permissions","title"));
         permission_=label({},"muted"); connection->addWidget(permission_); auto permissions_row=new QHBoxLayout; auto screen_permission=new QPushButton("Allow screen capture"); auto input_permission=new QPushButton("Allow input"); permissions_row->addWidget(screen_permission); permissions_row->addWidget(input_permission); connection->addLayout(permissions_row);
 #ifdef Q_OS_MACOS
         screen_permission->setText("Screen Recording…");input_permission->setText("Accessibility…");
 #endif
         screen_permission->setObjectName("screen-permission");input_permission->setObjectName("input-permission");
         auto hive_settings=new QVBoxLayout(card(player_page));
-        hive_settings->addWidget(label("Hive","title"));
+        hive_settings->addWidget(label("Hive & travel","title"));
         auto existing_hive=new QComboBox;
         for (int slot=1;slot<=6;++slot) existing_hive->addItem(QString("Slot %1").arg(slot),slot);
         existing_hive->setObjectName("hive-slot");
         existing_hive->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         existing_hive->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Fixed);
         existing_hive->setCurrentIndex(std::clamp(settings_.value("game/existingHive",1).toInt(),1,6)-1);
-        auto hive_row=new QHBoxLayout; hive_row->setSpacing(8); hive_row->addWidget(existing_hive); hive_row->addSpacing(12);
-        hive_row->addWidget(new QLabel("Bees"));
+        auto hive_row=new QHBoxLayout; hive_row->setSpacing(8);
+        auto hive_label=new QLabel("Hive slot"); hive_label->setBuddy(existing_hive);
+        hive_row->addWidget(hive_label); hive_row->addWidget(existing_hive); hive_row->addSpacing(12);
         auto bee_count=new QSpinBox; bee_count->setObjectName("bee-count"); bee_count->setRange(0,50);
         bee_count->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Fixed);
         bee_count->setKeyboardTracking(false); bee_count->setValue(std::clamp(settings_.value("game/beeCount",50).toInt(),0,50));
-        hive_row->addWidget(bee_count); hive_row->addSpacing(12);
+        auto bees_label=new QLabel("Bee count"); bees_label->setBuddy(bee_count);
+        hive_row->addWidget(bees_label); hive_row->addWidget(bee_count); hive_row->addSpacing(12);
         auto use_cannon=new QCheckBox("Cannon + glider"); use_cannon->setObjectName("use-cannon");
         use_cannon->setToolTip("Use unlocked cannons and an equipped glider for travel and returns. Bee count still limits which zones you can visit.");
         use_cannon->setChecked(settings_.value("game/useCannon",true).toBool()); hive_row->addWidget(use_cannon); hive_row->addStretch();
@@ -386,6 +415,9 @@ public:
         connect(existing_hive,&QComboBox::currentIndexChanged,this,[this,existing_hive] {
             hive_setup_->reset(); settings_.setValue("game/existingHive",existing_hive->currentData().toInt());
         });
+        player_page->addWidget(equipment);
+        player_page->addWidget(hive::app::item_reserves(settings_,native_modules_.stock,player_page->parentWidget()),0,Qt::AlignLeft);
+        auto hotbar_warning=label({},"muted"); hotbar_warning->hide(); player_page->addWidget(hotbar_warning);
         player_page->addStretch();
         auto recovery_settings=new QVBoxLayout(card(connection_page));
         recovery_settings->addWidget(label("Private server link","title"));
@@ -430,9 +462,17 @@ public:
             }
         });
         connection_page->addStretch();
-        setup->addStretch();
-        auto status_page=page("Status",{}); navigation->addItem("Status");
-        status_page->addWidget(action_);
+        auto status_body=new QWidget;
+        auto status_page=new QVBoxLayout(status_body); status_page->setContentsMargins(16,14,16,12); status_page->setSpacing(8);
+        status_page->addWidget(label("Status","heading"));
+        auto now_card=new QWidget; now_card->setObjectName("card");
+        auto current_activity=new QVBoxLayout(now_card); current_activity->setContentsMargins(10,8,10,8);
+        auto now_title=label("Now","title");
+        current_activity->addWidget(now_title);
+        current_activity->addWidget(action_);
+        auto status_setup=new QPushButton; status_setup->setObjectName("status-setup"); status_setup->hide();
+        current_activity->addWidget(status_setup,0,Qt::AlignLeft);
+        pages->addWidget(status_body); navigation->addItem("Status");
 
         const auto report_frame=[this]() -> std::shared_ptr<const hive::Frame> {
             const auto frame=session_.latest_frame(); const auto snapshot=session_.snapshot();
@@ -447,6 +487,7 @@ public:
         },[report_frame] { return hive::app::game_image(report_frame()); });
         discord_->set_live_image_source([report_frame] { return hive::app::resource_image(report_frame()); });
         status_page_=new hive::app::StatusPage(settings_,*discord_,nullptr,QDir(data).filePath("activity.log")); status_page->addWidget(status_page_,1);
+        status_page_->add_activity_summary(now_card);
         navigation->on_selected=[pages](int index) { pages->setCurrentIndex(index); };
         navigation->setCurrentRow(0);
         auto bundled=QCoreApplication::applicationDirPath()+"/extensions";
@@ -473,8 +514,9 @@ public:
         connect(open_movement,&QPushButton::clicked,this,[this,movement_folder] {
             if (!QDesktopServices::openUrl(QUrl::fromLocalFile(movement_folder))) log("Could not open the movement folder.");
         });
-        auto customization=new QWidget; auto customization_page=new QVBoxLayout(customization); customization_page->setContentsMargins(0,8,0,0);
-        customization_page->addLayout(pattern_buttons); customization_page->addStretch(); core_tabs->addTab(customization,"Customization");
+        auto customization_page=settings_tab("Customization");
+        customization_page->addLayout(pattern_buttons); customization_page->addStretch();
+        hive::app::add_page_reveal(core_tabs);
         connect(open_patterns,&QPushButton::clicked,this,[this,pattern_folder] {
             if (!QDir().mkpath(pattern_folder) || !QDesktopServices::openUrl(QUrl::fromLocalFile(pattern_folder)))
                 log("Could not open the pattern folder.");
@@ -567,6 +609,7 @@ public:
             resuming_=false; countdown_=3; start_timer_.start(1000);
             log("Starting in 3 seconds.");
         };
+        const auto modules_row=navigation->count();
         extensions_=std::make_unique<hive::ExtensionsUi>(navigation,pages,bundled,data+"/extensions",data+"/extension-settings.json",[this] {
             const auto state=session_.status().state;
             return updates_->installing() || start_timer_.isActive() || state==hive::RunState::running || state==hive::RunState::paused;
@@ -588,6 +631,8 @@ public:
             if (!desktop_->permissions().capture) throw std::runtime_error("Screen capture permission is required");
             return hive::app::pick_window_point(*desktop_,desktop_->inspect(selected()).window,QString::fromStdString(prompt),this);
         },[this](const std::string& id,const std::map<std::string,QWidget*>& sections,QWidget* parent)->QWidget* {
+            if (id=="hive.native-planters") if (const auto summary=sections.find("plan-overview");summary!=sections.end())
+                hive::features::planters::add_planter_timer_summary(native_modules_.planters.account,summary->second);
             return id=="hive.native-accounts"?new hive::features::accounts::Page(native_modules_.accounts,parent,sections):nullptr;
         });
         const auto update_hotbar=[this,equipment] {
@@ -648,7 +693,31 @@ public:
                 else native_modules_.patterns=std::move(previous);
             } catch(const std::exception& error) { log(q(error.what()),true); }
         });
-        connect(run_routine,&QPushButton::clicked,this,[this] {
+        const auto setup_step=[this] {
+            if (!permissions_ready_) return SetupStep::permissions;
+            if (!native_modules_.startup) return SetupStep::move_speed;
+            if (extensions_->enabled_features().isEmpty()) return SetupStep::modules;
+            return SetupStep::ready;
+        };
+        const auto open_setup=[this,pages,navigation,modules_row,settings_body,core_tabs,player_speed,screen_permission,input_permission](SetupStep step) {
+            if (step==SetupStep::modules) {
+                navigation->setCurrentRow(modules_row);
+                return true;
+            }
+            if (step==SetupStep::permissions || step==SetupStep::move_speed) {
+                navigation->setCurrentRow(pages->indexOf(settings_body));
+                core_tabs->setCurrentIndex(step==SetupStep::permissions?1:0);
+                static_cast<QScrollArea*>(core_tabs->currentWidget())->verticalScrollBar()->setValue(0);
+                QWidget* target=step==SetupStep::move_speed?static_cast<QWidget*>(player_speed):
+                    desktop_->permissions().capture?input_permission:screen_permission;
+                target->setFocus(Qt::OtherFocusReason);
+                return true;
+            }
+            return false;
+        };
+        connect(status_setup,&QPushButton::clicked,this,[setup_step,open_setup] { open_setup(setup_step()); });
+        connect(start_macro,&QPushButton::clicked,this,[this,setup_step,open_setup] {
+            if (open_setup(setup_step())) return;
             try { start_run(); }
             catch (const std::exception& e) { launch_error_=q(e.what()); log(launch_error_,true); }
         });
@@ -717,7 +786,7 @@ public:
             } catch (const std::exception& e) { start_failed(q(e.what())); }
         });
         auto timer=new QTimer(this); timer->setInterval(150);
-        connect(timer,&QTimer::timeout,this,[this,data,stop,run_routine,start_macro,player_speed,equipment,existing_hive,reconnect_hours,reconnect_minute] {
+        connect(timer,&QTimer::timeout,this,[this,data,stop,start_macro,preview,now_title,status_setup,setup_step,player_speed,equipment,existing_hive,reconnect_hours,reconnect_minute] {
             const auto snapshot=session_.snapshot();
             follow_window(snapshot);
             hive::extensions::SessionView view{snapshot.status,snapshot.now,snapshot.generation,snapshot.feature,snapshot.pause_requests,{},snapshot.session_id,snapshot.server,snapshot.reconnecting,snapshot.restoring_window};
@@ -738,7 +807,8 @@ public:
                 settings_.setValue("game/existingHive",static_cast<int>(*hive->claimed_slot));
             }
             const auto& status=view.status;
-            status_page_->upcoming(status.state==hive::RunState::running?extensions_->work_snapshot():hive::extensions::WorkSnapshot{},view.now,extensions_->run_order(),view.feature?view.feature->module_id:std::string{});
+            if (status_page_->showing_activity())
+                status_page_->upcoming(status.state==hive::RunState::running?extensions_->work_snapshot():hive::extensions::WorkSnapshot{},view.now,extensions_->run_order(),view.feature?view.feature->module_id:std::string{});
             QString activity="Other";
             if (view.feature && view.feature->state==hive::automation::State::running) switch (view.feature->activity) {
             case hive::WorkActivity::gathering: activity="Gathering"; break;
@@ -808,7 +878,6 @@ public:
                 for (const auto& error:report_observations_.errors())
                     if (seen_observation_errors_.insert(error).second) log("Report reading: "+error);
             }
-            const auto features=extensions_->enabled_features();
             auto state_text=state_name(status.state);
             auto action_text=QString(!status.reason.empty()?q(status.reason):status.job.empty()?"Enable your features, then start the macro.":q(status.job)+" · "+q(status.action));
             if (const auto& feature=view.feature) {
@@ -825,27 +894,51 @@ public:
             }
             const bool active=status.state==hive::RunState::running || status.state==hive::RunState::paused;
 
-            if (!active && !start_timer_.isActive() && launch_error_.isEmpty() && status.state==hive::RunState::idle) {
-                state_text=!permissions_ready_?"Permissions needed":features.empty()?"Choose your features":"Ready";
-                action_text=!permissions_ready_?"Allow screen capture and input in Settings.":!selected()?"Start macro will open Bee Swarm using your server settings.":features.empty()?"Choose what to run on the Modules page.":"Start macro runs your enabled features together.";
+            const bool can_start=!active && !start_timer_.isActive() && !updates_->installing();
+            const auto step=can_start?setup_step():SetupStep::ready;
+            if (can_start && launch_error_.isEmpty() && status.state==hive::RunState::idle) {
+                switch (step) {
+                case SetupStep::permissions:
+                    state_text="Permissions needed"; action_text="Allow screen capture and input."; break;
+                case SetupStep::move_speed:
+                    state_text="Move speed needed"; action_text="Enter your move speed without temporary buffs."; break;
+                case SetupStep::modules:
+                    state_text="No modules enabled"; action_text="Choose what Aurex should run."; break;
+                case SetupStep::ready:
+                    state_text="Ready";
+                    action_text=selected()?"Start macro runs your enabled modules.":"Bee Swarm will open on start.";
+                    break;
+                }
             }
-            state_->setText(state_text); action_->setText(action_text); action_->setToolTip(action_text);
+            if (state_->text()!=state_text) state_->setText(state_text);
+            if (action_->text()!=action_text) { action_->setText(action_text); preview->set_detail(action_text); }
             equipment->setEnabled(!active && !start_timer_.isActive());
             existing_hive->setEnabled(!active && !start_timer_.isActive());
             reconnect_hours->setEnabled(!active && !start_timer_.isActive());
             reconnect_minute->setEnabled(reconnect_hours->isEnabled() && reconnect_hours->currentData().toInt()>0);
             player_speed->set_available(!active && !start_timer_.isActive());
-            run_routine->setEnabled(!features.empty() && !active && !start_timer_.isActive() && !updates_->installing());
-            start_macro->setEnabled(run_routine->isEnabled());
+            const QString start_text=step==SetupStep::permissions?"Set permissions…":step==SetupStep::move_speed?"Set move speed…":
+                step==SetupStep::modules?"Choose modules…":"Start macro";
+            if (start_macro->text()!=start_text) start_macro->setText(start_text);
+            const bool setup_needed=step!=SetupStep::ready;
+            const QString activity_heading=setup_needed || !launch_error_.isEmpty() || status.state==hive::RunState::faulted?
+                QString("Needs attention"):"Now · "+state_text;
+            if (now_title->text()!=activity_heading) now_title->setText(activity_heading);
+            if (setup_needed && status_setup->text()!=start_text) status_setup->setText(start_text);
+            status_setup->setVisible(setup_needed);
+            start_macro->setEnabled(can_start);
             pause_->setEnabled(active && !start_timer_.isActive()); stop->setEnabled(active || start_timer_.isActive());
             pause_->setToolTip(routine_?"Use F2 while Roblox is focused to pause after the current activity, cancel a pending pause, or resume. Esc stops immediately.":"Pause the current work.");
-            pause_->setText(status.state==hive::RunState::paused?"Resume":routine_?(routine_->state()==hive::extensions::RoutineState::pausing?"Keep running":"Pause after activity"):"Pause");
+            const QString pause_text=status.state==hive::RunState::paused?"Resume":
+                routine_?(routine_->state()==hive::extensions::RoutineState::pausing?"Cancel pause":"Pause after task"):"Pause";
+            if (pause_->text()!=pause_text) pause_->setText(pause_text);
         }); timer->start();
         auto connection_timer=new QTimer(this); connection_timer->setInterval(2000);
         connect(connection_timer,&QTimer::timeout,this,[this] {
             const auto status=session_.status().state;
             if (status!=hive::RunState::running && status!=hive::RunState::paused && !start_timer_.isActive()) refresh();
         }); connection_timer->start(); refresh();
+        hive::app::add_page_reveal(pages);
     }
     ~Window() override {
         start_timer_.stop();
@@ -866,7 +959,7 @@ int main(int argc,char** argv) {
     app.setWindowIcon(QIcon(":/branding/aurex.png"));
 #endif
     app.setApplicationName("Aurex"); app.setOrganizationName("Aurex");
-    hive::apply_theme(app);
+    hive::apply_theme(app,hive::desktop_allows_motion());
     try {
         const auto directory=hive::app::prepare_local_data();
         const auto data_lock=hive::app::lock_local_data(directory);
