@@ -10,11 +10,12 @@ import urllib.request
 
 def payload(release):
     url = release["html_url"]
-    # Only stable major/minor releases ping; patches and previews stay quiet.
+    tag = release.get("tag_name", "")
+    # v0.5.1 is a one-time exception for the Roblox reset hotfix.
     ping_everyone = (
         not release.get("prerelease")
         and not release.get("draft")
-        and re.fullmatch(r"v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.0", release.get("tag_name", "")) is not None
+        and (tag == "v0.5.1" or re.fullmatch(r"v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.0", tag) is not None)
     )
     notes = (release.get("body") or "Download this version from the release page.").strip()
     notes = re.sub(r"^#{1,6}\s+(.+)$", r"**\1**", notes, flags=re.MULTILINE)
