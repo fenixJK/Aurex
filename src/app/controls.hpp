@@ -50,6 +50,7 @@ public:
         return QProxyStyle::eventFilter(object,event);
     }
     int pixelMetric(PixelMetric metric,const QStyleOption* option=nullptr,const QWidget* widget=nullptr) const override {
+        if (metric==PM_ButtonShiftHorizontal || metric==PM_ButtonShiftVertical) return 0;
         if (metric==PM_IndicatorWidth || metric==PM_IndicatorHeight) return 18;
         if (metric==PM_TabBarScrollButtonWidth) return 24;
         return QProxyStyle::pixelMetric(metric,option,widget);

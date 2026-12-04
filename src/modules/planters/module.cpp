@@ -479,7 +479,7 @@ extensions::Manifest module_manifest(const ExecutionPlan& plan,std::string id,st
     result.page->sections.back().tool="Item goals";
     result.page->sections.push_back({"material-progress","Progress","Next steps for the selected items.",{},false,1,true});
     result.page->sections.back().tool="Item goals";
-    result.page->sections.push_back({"simulation","Simulation","Long forecasts can take a while and use CPU.",{"simulation-days"},false,1});
+    result.page->sections.push_back({"simulation","Simulation","Long simulations take more time and can increase CPU usage.",{"simulation-days"},false,1});
     result.page->sections.back().tool="Simulation";
     for(auto& section:result.page->sections) if(section.tool.empty() && !section.metrics && section.tab.empty())
         section.tab=section.id=="fields"?"Fields":"Setup";

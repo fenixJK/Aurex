@@ -29,6 +29,7 @@ struct Setting {
     std::string minimum_label;
     // Inline selections cannot include the value chosen by this choice setting.
     std::string excluded_by;
+    bool cycle_choices{};
 };
 void validate_setting(const Setting& setting,const Value& value);
 void validate_settings(std::span<const Setting> schema,const Settings& settings);

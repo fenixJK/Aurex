@@ -33,6 +33,10 @@ inline void apply_theme(QApplication& app,bool motion=true) {
         QWidget#feature-card { background:#19252c; border:1px solid #2b3a42; border-radius:9px; }
         QToolButton { background:transparent; border:none; padding:5px; color:#a8bcb1; }
         QToolButton:hover { color:#d6eedc; }
+        QToolButton#cycle-choice-step { padding:0; font-size:19px; border:1px solid #34444d; border-radius:4px; background:#121c20; }
+        QToolButton#cycle-choice-step:hover:enabled,QToolButton#cycle-choice-step:pressed:enabled { background:#263e35; }
+        QToolButton#cycle-choice-step:focus { border-color:#9ccdb0; }
+        QToolButton#cycle-choice-step:disabled { color:#718587; }
         QTabBar#module-run-order::tab { background:#19252c; border:1px solid #34444d; border-radius:4px; padding:4px 9px; margin:0 4px 0 0; }
         QTabBar#module-run-order::tab:hover,QTabBar#module-run-order::tab:focus { border-color:#87b595; }
         QWidget#ordered-headings { border-bottom:1px solid #2b3a42; }

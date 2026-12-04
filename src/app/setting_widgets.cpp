@@ -67,6 +67,8 @@ class ChoiceEditor final : public ChoiceControl {
     QComboBox* menu_{};
     QSpinBox* number_{};
     QButtonGroup* buttons_{};
+    QLabel* cycle_value_{};
+    int cycle_index_{};
     void notify() { if(!signalsBlocked() && changed) changed(); }
 public:
     ChoiceEditor(const extensions::Setting& field,const std::string& selected,bool compact):choices_(field.choices) {
@@ -75,7 +77,28 @@ public:
             && !std::all_of(choices_.front().begin(),choices_.front().end(),[](unsigned char c) { return c>='0' && c<='9'; });
         for(std::size_t i=1;i<choices_.size();++i) numbered&=choices_[i]==std::to_string(i);
         int width=0; for(const auto& choice:choices_) width+=fontMetrics().horizontalAdvance(q(choice))+20;
-        if(numbered) {
+        if(field.cycle_choices && choices_.size()>1) {
+            int value_width=0;
+            for (const auto& choice:choices_) value_width=std::max(value_width,fontMetrics().horizontalAdvance(q(choice)));
+            cycle_value_=text({},"cycle-choice-value");
+            cycle_value_->setAlignment(Qt::AlignCenter);
+            cycle_value_->setFixedWidth(value_width+8);
+            for (const int direction:{-1,1}) {
+                auto button=new QToolButton;
+                button->setObjectName("cycle-choice-step");
+                button->setText(direction<0?"‹":"›");
+                button->setAccessibleName(q(field.label)+(direction<0?" left":" right"));
+                button->setToolTip(button->accessibleName());
+                button->setFocusPolicy(Qt::StrongFocus);
+                button->setFixedSize(24,26);
+                if (direction<0) { row->addWidget(button); row->addWidget(cycle_value_); setFocusProxy(button); }
+                else row->addWidget(button);
+                connect(button,&QToolButton::clicked,this,[this,direction] {
+                    const int count=int(choices_.size());
+                    setValue(choices_[(cycle_index_+count+direction)%count]);
+                });
+            }
+        } else if(numbered) {
             number_=new QSpinBox; number_->setRange(0,int(choices_.size())-1); number_->setSpecialValueText(q(choices_.front()));
             number_->setKeyboardTracking(false); number_->setAccessibleName(q(field.label)); row->addWidget(number_); setFocusProxy(number_);
             connect(number_,&QSpinBox::valueChanged,this,[this] { notify(); });
@@ -97,13 +120,19 @@ public:
     }
     std::string value() const override {
         if(menu_) return menu_->currentText().toStdString();
+        if(cycle_value_) return choices_.at(cycle_index_);
         const int index=number_?number_->value():buttons_->checkedId();
         return index>=0 && index<int(choices_.size())?choices_[index]:std::string{};
     }
     void setValue(const std::string& value) override {
         const auto found=std::find(choices_.begin(),choices_.end(),value); if(found==choices_.end()) return;
         const int index=int(found-choices_.begin());
-        if(menu_) menu_->setCurrentIndex(index);
+        if(cycle_value_) {
+            const bool changed=cycle_index_!=index;
+            cycle_index_=index;
+            cycle_value_->setText(q(value));
+            if (changed) notify();
+        } else if(menu_) menu_->setCurrentIndex(index);
         else if(number_) number_->setValue(index);
         else buttons_->button(index)->setChecked(true);
     }

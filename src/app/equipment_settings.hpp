@@ -63,7 +63,7 @@ public:
         auto slot_row=new QHBoxLayout; slot_row->addWidget(new QLabel("Sprinkler slot"));
         slot_=new QSpinBox; slot_->setObjectName("core-sprinkler-slot"); slot_->setRange(1,7); slot_->setKeyboardTracking(false);
         slot_->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Fixed); slot_row->addWidget(slot_); slot_row->addStretch(); sprinkler->addLayout(slot_row);
-        sprinkler_note_=new QLabel("Select Supreme for field drift correction.");
+        sprinkler_note_=new QLabel("Field drift correction requires a Supreme Saturator.");
         sprinkler_note_->setObjectName("setting-note");
         sprinkler_note_->setWordWrap(true);
         sprinkler->addWidget(sprinkler_note_);

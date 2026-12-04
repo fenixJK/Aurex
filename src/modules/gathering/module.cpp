@@ -462,7 +462,10 @@ extensions::Manifest module_manifest(const Plan& defaults,std::string id,std::st
             setting.decimals=1; setting.suffix=" tiles";
             setting.help=setting.id.ends_with("start-forward")?"From route arrival, before turning. Positive moves forward; negative moves back.":"From route arrival, before turning. Positive moves right; negative moves left.";
         }
-        if(setting.id.ends_with("facing")) setting.help="Turn from the field's arrival view before gathering. 0° keeps that view.";
+        if(setting.id.ends_with("facing")) {
+            setting.cycle_choices=true;
+            setting.help="Turn from the field's arrival view in 45° steps. 0° keeps that view.";
+        }
         if(setting.id.ends_with("pattern-scale")) setting.help="Movement size passed to Lua as scale. 100% is the pattern's normal size.";
         if(setting.id.ends_with("pattern-width")) setting.help="Passed to Lua as width; the pattern controls how it uses this value.";
         if(setting.id.ends_with("pattern-repetitions")) setting.help="Passed to Lua as repetitions. Its effect depends on the pattern.";
