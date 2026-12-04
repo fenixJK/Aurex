@@ -1,8 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-// Keep the ledger separate from the app's source and from expiring Actions caches.
-const stateBranch = 'download-counter-state';
+const stateBranch = 'main';
 const stateFile = 'downloads.json';
 const avatar = 'https://raw.githubusercontent.com/fenixJK/Aurex/main/assets/aurex.png';
 
@@ -162,13 +161,19 @@ export function notification(repository, state, assets, previous = null) {
 
 async function resendLatest({ repository, github, discord, state, assets, log }) {
   const excluded = excludedAssets(state, assets);
-  const snapshot = async ref => readState((await github(`contents/${stateFile}?ref=${ref}`)).content);
+  const snapshot = async ref => {
+    const stored = await github(`contents/${stateFile}?ref=${ref}`, { allowMissing: true });
+    return stored && readState(stored.content);
+  };
   for (let page = 1; ; ++page) {
     const commits = await github(`commits?sha=${stateBranch}&path=${stateFile}&per_page=100&page=${page}`);
     if (!commits.length) throw new Error('No previous download update was found; nothing was resent.');
     for (const commit of commits) {
       const after = await snapshot(commit.sha);
       const before = commit.parents.length ? await snapshot(commit.parents[0].sha) : null;
+      // The merge that imported the ledger carried the old branch as its
+      // second parent. It did not deliver a new notification.
+      if (!after || (!before && commit.parents.length > 1)) continue;
       const total = appTotal(after, excluded);
       // Exclusion-only migrations and silent checksum updates are not messages.
       if (before && total <= appTotal(before, excluded)) continue;
@@ -198,13 +203,10 @@ export async function runCounter({ repository, github, discord, initialize = fal
     }
     const excluded = excludedAssets(state, assets);
     if (excluded.size) state.excludedAssets = [...excluded];
-    const tree = await github('git/trees', { method: 'POST', body: {
-      tree: [{ path: stateFile, mode: '100644', type: 'blob', content: JSON.stringify(state, null, 2) + '\n' }],
+    await github(`contents/${stateFile}`, { method: 'PUT', body: {
+      branch: stateBranch, message: 'Initialize download counter',
+      content: Buffer.from(JSON.stringify(state, null, 2) + '\n').toString('base64'),
     } });
-    const commit = await github('git/commits', { method: 'POST', body: {
-      message: 'Initialize download counter', tree: tree.sha, parents: [],
-    } });
-    await github('git/refs', { method: 'POST', body: { ref: `refs/heads/${stateBranch}`, sha: commit.sha } });
     await discord(notification(repository, state, assets));
     const total = appTotal(state, excluded);
     log(`Initialized at ${total} app downloads. Past downloads will not be replayed.`);
