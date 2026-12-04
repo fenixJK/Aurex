@@ -9,7 +9,7 @@ class MemoryMatch final : public automation::Program {
     CardMemory memory_;
     bool entered_{},accepted_{},playing_{},click_submitted_{};
     unsigned retries_{};
-    Time clicked_{},began_{},last_board_{Time(-1)};
+    Time submitted_{},clicked_{},began_{},last_board_{Time(-1)};
     std::optional<unsigned> pending_;
 public:
     MemoryMatch(std::shared_ptr<const game::DetectionSource> source,std::string station):source_(std::move(source)),station_(std::move(station)) {
@@ -43,7 +43,7 @@ public:
         }
         if (!playing_ && c.now-began_>Time(10000)) throw ObservationUnavailable("Memory Match board did not open");
         if (!board || board->cards.empty() || packet->context.now<=last_board_) return Wait{};
-        if (pending_ && packet->context.now<clicked_+Time(300)) return Wait{};
+        if (pending_ && packet->context.now<=submitted_) return Wait{};
         last_board_=packet->context.now;
         if (!playing_) { memory_.begin(*board); playing_=true; }
         else memory_.observe(*board);
@@ -52,12 +52,13 @@ public:
             // on a busy client. Only the captured board can establish that the
             // card remained closed for the response window.
             if (packet->context.now-clicked_<Time(1500)) return Wait{};
-            if (++retries_>1) throw ObservationUnavailable("Memory card did not turn over");
+            // A stuck board can survive a reset and block hive recovery.
+            if (++retries_>1) throw ClientRejoinRequired(station_+" board stopped responding; rejoining Bee Swarm");
             memory_.retry_click();
         } else { pending_.reset(); retries_=0; }
         const auto choice=pending_?pending_:memory_.choose();
         if (!choice) return Wait{Time(100),"Waiting for cards"};
-        pending_=choice; memory_.clicked(*choice); clicked_=c.now; click_submitted_=true;
+        pending_=choice; memory_.clicked(*choice); submitted_=clicked_=c.now; click_submitted_=true;
         return UseControl{{Knowledge::present,memory_.center(*choice),packet->context.now,c.window,c.generation},0,"Turn card",Point{.85,.15}};
     }
     void step_completed(const automation::View& view) override {

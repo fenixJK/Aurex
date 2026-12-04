@@ -352,7 +352,7 @@ public:
         if (c.now-minimum_>=Time(5000)) return recover(view);
         const auto source=options_.confirmed_spawn && options_.spawn_direction?options_.spawn_direction:spawn_;
         auto reading=source->read(c);
-        if (source!=spawn_ && !reading.usable(c,Time(2000),minimum_)) {
+        if (source!=spawn_ && (!reading.has_value(c,Time(2000),minimum_) || !reading.value)) {
             // Direction is a fast path, not a veto of stronger spawn evidence.
             // A missing strict reference says nothing about yaw, so only use a
             // fresh positive fallback; never turn on its negative result.

@@ -205,6 +205,26 @@ public:
                 }
                 platforms.emplace_back(box,available);
             }
+            // A row of aligned gold-backed platforms also establishes the
+            // heading when equipment hides the center pad or its claim arrow.
+            for (const auto& [center,_]:platforms) {
+                const auto aligned=[&](const cv::Rect& other) {
+                    return std::abs(center.y-other.y)<=std::max(center.height,other.height)
+                        && std::min(center.width,other.width)*2>=std::max(center.width,other.width);
+                };
+                const auto left=std::find_if(platforms.begin(),platforms.end(),[&](const auto& platform) {
+                    const auto& box=platform.first;
+                    return box.br().x<center.x && box.br().x<small.cols*.45 && aligned(box);
+                });
+                const auto right=std::find_if(platforms.begin(),platforms.end(),[&](const auto& platform) {
+                    const auto& box=platform.first;
+                    return box.x>center.br().x && box.x>small.cols*.55 && aligned(box);
+                });
+                if (left!=platforms.end() && right!=platforms.end()) {
+                    reading.knowledge=Knowledge::present; reading.value=true;
+                    return result;
+                }
+            }
         }
         return result;
     }

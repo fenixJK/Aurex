@@ -57,7 +57,9 @@ public:
                 const auto box=cv::boundingRect(contour);
                 if (box.width<16 || box.width>frame.height*.16 || box.height<box.width*.85 || box.height>box.width*1.15
                     || box.x<frame.width*.15 || box.x+box.width>frame.width*.9 || box.y<frame.height*.2 || box.y+box.height>frame.height*.9) continue;
-                if (cv::contourArea(contour)<box.area()*.85) continue;
+                // Rounded corners occupy a larger share of downscaled cards.
+                // The regular grid below still has to confirm the candidates.
+                if (cv::contourArea(contour)<box.area()*.78) continue;
                 if (std::any_of(boxes.begin(),boxes.end(),[&](const auto& old) { return (box&old).area()>std::min(box.area(),old.area())*.8; })) continue;
                 boxes.push_back(box);
             }

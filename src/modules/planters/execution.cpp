@@ -35,7 +35,7 @@ class Execution final : public automation::Program {
     std::optional<Assignment> assignment_;
     std::optional<std::uint64_t> harvest_;
     std::set<std::uint64_t> deferred_,retried_harvests_;
-    std::set<std::string> failed_fields_;
+    std::set<std::string> failed_fields_,retried_routes_;
     std::set<std::string> unavailable_planters_;
     std::vector<Step> steps_;
     std::size_t action_step_{},loot_step_{},issued_{},acknowledged_{},confirmed_{},placements_{},harvests_{};
@@ -376,8 +376,15 @@ public:
         const auto recover=reason==Interruption::death?plan_.death_recovery:plan_.route_recovery;
         if ((reason!=Interruption::death && reason!=Interruption::lost_route && reason!=Interruption::lost_observations)
             || !recover || recoveries_>=3) return {};
-        if (reason!=Interruption::death
-            && (phase_==Phase::approaching || phase_==Phase::baseline || phase_==Phase::locating)) note_missing_harvest();
+        if (reason==Interruption::lost_route && !selected_.field.empty()
+            && (phase_==Phase::arriving || phase_==Phase::approaching)) {
+            // A failed trip gives no evidence about a saved planter. Retry
+            // the route once, then leave its timer intact and move on.
+            if (!retried_routes_.insert(selected_.field).second) {
+                failed_fields_.insert(selected_.field);
+                pending_report_=ActivityStatus{"Planter visit deferred",planter_target()+" · couldn't reach the planter",ActivityKind::recovery};
+            }
+        }
         if (reason==Interruption::death && !selected_.field.empty()) failed_fields_.insert(selected_.field);
         ++recoveries_; resume_after_reconnect(view); return recover;
     }

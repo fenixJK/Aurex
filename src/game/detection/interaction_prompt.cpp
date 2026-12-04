@@ -112,10 +112,10 @@ bool interact_key(const Frame& frame,const cv::Rect& box) {
     static const auto pattern=reference(detail::interact_key_width,detail::interact_key_height,detail::interact_key);
     return similarity(ink(bounds),pattern,.05)>=.85f;
 }
-bool banner_color(const Frame& frame,int x,int y) {
+bool banner_color(const Frame& frame,int x,int y,bool red) {
     const auto i=(std::size_t(y)*frame.width+x)*4;
     const int r=frame.rgba[i],g=frame.rgba[i+1],b=frame.rgba[i+2];
-    return (b>=100 && b>r*1.3 && b>g*1.15) || (r>=100 && r>g*1.3 && r>b*1.15);
+    return red?r>=100 && r>g*1.3 && r>b*1.15:b>=100 && b>r*1.3 && b>g*1.15;
 }
 struct PromptRegion { Rect bounds; bool key; };
 enum class CaptionSearch { none, status, all };
@@ -142,7 +142,8 @@ std::optional<PromptRegion> locate_prompt(const Frame& frame,CaptionSearch capti
         if (y+height>=frame.height || right>=frame.width || right-left<height*1.5 || right-left>height*18) continue;
         unsigned colored=0;
         for (double dy:{.08,.92}) for (double dx:{.08,.5,.92})
-            colored+=banner_color(frame,left+int((right-left)*dx),y+int(height*dy));
+            colored+=banner_color(frame,left+int((right-left)*dx),y+int(height*dy),false)
+                || banner_color(frame,left+int((right-left)*dx),y+int(height*dy),true);
         if (colored<4) continue;
         if (found) return {};
         found=PromptRegion{{double(left)/frame.width,double(y)/frame.height,double(right-left)/frame.width,double(height)/frame.height},true};
@@ -183,6 +184,34 @@ std::optional<PromptRegion> locate_prompt(const Frame& frame,CaptionSearch capti
     }
     return {};
 }
+bool compact_timer(const cv::Mat& ink,const cv::Mat& strokes) {
+    const auto row=first_line(ink,4);
+    if (row.empty()) return false;
+    const auto words=word_boxes(ink(row),.4);
+    if (words.empty()) return false;
+    const auto token=words.back()+row.tl();
+    if (token.height<4 || token.width<token.height*1.5 || token.width>token.height*4) return false;
+    // A short countdown can be written as (32s), with no colon. The two
+    // brackets span the text line and curve in opposite directions. At very
+    // small sizes their curves can collapse into a one-pixel stroke.
+    const auto ends=[&](int y) {
+        const int left=std::max(0,token.x-1),right=std::min(ink.cols,token.br().x+1);
+        const auto line=cv::boundingRect(strokes(cv::Rect(left,y,right-left,1)));
+        return std::pair(line.x,line.br().x);
+    };
+    const auto [top_left,top_right]=ends(token.y);
+    const auto [mid_left,mid_right]=ends(token.y+token.height/2);
+    const auto [bottom_left,bottom_right]=ends(token.br().y-1);
+    const double edge=std::max(1.,token.height*.45);
+    if (mid_right<=mid_left || top_left>edge || bottom_left>edge
+        || mid_left>=std::min(top_left,bottom_left) || mid_right<std::max(top_right,bottom_right)) return false;
+    std::vector<std::vector<cv::Point>> parts;
+    cv::findContours(ink(token),parts,cv::RETR_EXTERNAL,cv::CHAIN_APPROX_SIMPLE);
+    return std::any_of(parts.begin(),parts.end(),[&](const auto& part) {
+        const auto box=cv::boundingRect(part);
+        return box.br().x==token.width && box.width<=token.height*.45 && box.height>=token.height*.8;
+    });
+}
 bool cooldown_caption(const Frame& frame,Rect region) {
     if (!interaction_cooldown(frame,region)) return false;
     const double height=region.height*frame.height,width=region.width*frame.width;
@@ -205,16 +234,23 @@ bool cooldown_caption(const Frame& frame,Rect region) {
     }
     cv::Rect timer; unsigned timer_glyphs=0;
     for (const auto& r:glyphs) if (r.y+r.height>=baseline-height*.18) { timer|=r; ++timer_glyphs; }
-    if (glyphs.size()<8 || timer_glyphs<3) return false;
-    // A short centered second line may be a wrapped timer. Small punctuation
-    // can disappear when scaled down, so also inspect the word grouping.
-    const bool wrapped=glyphs.size()-timer_glyphs>=4 && timer.width<width*.75
-        && std::abs(timer.x+timer.width/2.-ink.cols/2.)<=width*.15;
-    // Inline timers instead end with a colon followed by two seconds digits. No
-    // station name or timer value needs to be read.
-    const int padding=wrapped?1:std::max(1,int(std::ceil(timer.height*.3)));
-    const auto row=wrapped?cv::Rect(timer.x-2*timer.height,timer.y,timer.width+4*timer.height,timer.height):timer;
-    const auto area=(row+cv::Size(padding*2,padding*2)-cv::Point(padding,padding)) & cv::Rect(0,0,ink.cols,ink.rows);
+    if (glyphs.size()<8 || timer_glyphs<3) {
+        // Keep the antialiased strokes in a compact banner, where very few
+        // pixels reach the bright-core threshold used for full-size timers.
+        if (height>24) return false;
+        cv::Mat strokes=ink.clone();
+        for (int y=1;y<ink.rows-1;++y) for (int x=1;x<ink.cols-1;++x) {
+            const auto i=(std::size_t(top+y)*frame.width+left+x)*4;
+            const auto brightness=std::min({frame.rgba[i],frame.rgba[i+1],frame.rgba[i+2]});
+            ink.at<unsigned char>(y,x)=brightness>=125?255:0;
+            strokes.at<unsigned char>(y,x)=brightness>=105?255:0;
+        }
+        return compact_timer(ink,strokes);
+    }
+    // The station name may wrap with the timer on the same line. Read the
+    // suffix in both cases, retaining the small punctuation around the digits.
+    const int padding=std::max(1,int(std::ceil(timer.height*.3)));
+    const auto area=(timer+cv::Size(padding*2,padding*2)-cv::Point(padding,padding)) & cv::Rect(0,0,ink.cols,ink.rows);
     cv::Mat line(area.height,area.width,CV_8UC1,cv::Scalar(0));
     // Retain faint antialiased punctuation after locating the line with its
     // bright letters; a low threshold alone merges small caption letters.
@@ -223,11 +259,11 @@ bool cooldown_caption(const Frame& frame,Rect region) {
         const int r=frame.rgba[i],g=frame.rgba[i+1],b=frame.rgba[i+2];
         if (std::min({r,g,b})>100 && std::max({r,g,b})-std::min({r,g,b})<120) line.at<unsigned char>(y,x)=255;
     }
-    // Include faint letters around the bright cores. A timer is one group;
-    // wrapped warnings such as "Trade Requests" contain separate words.
-    if (wrapped && word_boxes(line,.3).size()!=1) return false;
     std::vector<std::vector<cv::Point>> marks;
     cv::findContours(line,marks,cv::RETR_EXTERNAL,cv::CHAIN_APPROX_SIMPLE);
+    const auto words=word_boxes(line,.3);
+    if (words.empty()) return false;
+    const auto last_word=words.back();
     std::vector<cv::Rect> parts;
     for (const auto& mark:marks) parts.push_back(cv::boundingRect(mark));
     // Bright dot cores remain separate when antialiased edges touch a digit.
@@ -237,25 +273,24 @@ bool cooldown_caption(const Frame& frame,Rect region) {
         if (r.height<=timer.height*.3 && r.width<=timer.height*.3) parts.push_back(r);
     }
     for (const auto& a:parts) for (const auto& b:parts) {
-        if ((!wrapped && a.x<line.cols*.5) || a.height>timer.height*.3 || b.height>timer.height*.3
+        if (a.x<last_word.x || a.height>timer.height*.3 || b.height>timer.height*.3
             || a.width>timer.height*.3 || b.width>timer.height*.3
             || std::abs(a.x+a.width/2.-b.x-b.width/2.)>std::max(1.,timer.height*.1)
             || b.y-a.y<timer.height*.2 || b.y-a.y>std::ceil(timer.height*.65)) continue;
-        unsigned after=0;
-        for (const auto& part:parts) if (part.height>=timer.height*.5 && part.x>=a.x+a.width) ++after;
-        const int tail=(wrapped?timer.x+timer.width-area.x:line.cols-padding)-a.x;
-        if (after>=2 && tail>=timer.height && tail<=timer.height*4) return true;
+        unsigned before=0,after=0;
+        for (const auto& part:parts) if (part.height>=timer.height*.5 && part.x>=last_word.x) {
+            before+=part.br().x<=a.x;
+            after+=part.x>=a.x+a.width;
+        }
+        const int tail=timer.x+timer.width-area.x-a.x;
+        if (before && after>=2 && tail>=timer.height && tail<=timer.height*4) return true;
     }
-    return false;
+    return compact_timer(line,line);
 }
-std::optional<Rect> colored_caption(const Frame& frame,CaptionSearch captions) {
+std::optional<Rect> colored_panel(const Frame& frame,CaptionSearch captions,cv::Mat colored) {
     // Locate the colored panel independently of the white HUD borders, which can
     // merge into a bright sky. Cooldowns and the empty-bag hive caption have no E key.
     const int viewport_height=frame.viewport_height();
-    cv::Mat colored(std::min(frame.height,viewport_height/4),frame.width,CV_8UC1,cv::Scalar(0));
-    for (int y=0;y<colored.rows;++y) for (int x=frame.width/4;x<frame.width*3/4;++x) {
-        if (banner_color(frame,x,y)) colored.at<unsigned char>(y,x)=255;
-    }
     // Fill letter-sized gaps, then separate a wide banner from narrow contacts
     // with similarly colored scenery. Preserve the original pixels for reading.
     const int line=std::max(3,int(std::ceil(viewport_height*.018)))|1;
@@ -290,6 +325,17 @@ std::optional<Rect> colored_caption(const Frame& frame,CaptionSearch captions) {
 
     }
     return found.size()==1?std::optional(found.front()):std::nullopt;
+}
+std::optional<Rect> colored_caption(const Frame& frame,CaptionSearch captions) {
+    // Do not join a red cooldown panel to adjacent blue scenery.
+    const int rows=std::min(frame.height,frame.viewport_height()/4);
+    cv::Mat red(rows,frame.width,CV_8UC1,cv::Scalar(0)),blue=red.clone();
+    for (int y=0;y<rows;++y) for (int x=frame.width/4;x<frame.width*3/4;++x) {
+        if (banner_color(frame,x,y,true)) red.at<unsigned char>(y,x)=255;
+        else if (banner_color(frame,x,y,false)) blue.at<unsigned char>(y,x)=255;
+    }
+    if (const auto panel=colored_panel(frame,captions,std::move(red))) return panel;
+    return colored_panel(frame,captions,std::move(blue));
 }
 }
 std::optional<Rect> interaction_prompt_region(const Frame& frame) {

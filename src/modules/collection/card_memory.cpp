@@ -23,14 +23,15 @@ void CardMemory::begin(const game::MemoryBoard& board) {
     observe(board);
 }
 void CardMemory::observe(const game::MemoryBoard& board) {
+    if (board.cards.size()!=slots_.size()) return;
     std::vector<unsigned> opened;
     for (unsigned i=0;i<slots_.size();++i) {
         auto& slot=slots_[i];
-        const auto found=std::find_if(board.cards.begin(),board.cards.end(),[&](const auto& card) {
-            return std::abs(card.bounds.x-slot.bounds.x)<slot.bounds.width*.2 && std::abs(card.bounds.y-slot.bounds.y)<slot.bounds.height*.2;
-        });
-        if (found==board.cards.end()) continue;
-        if (!slot.matched && revealed(found->image)) { slot.face=found->image; opened.push_back(i); }
+        // Complete grids are reported in row order. Use the current card
+        // bounds if Roblox relays out the board between turns.
+        const auto& card=board.cards[i];
+        slot.bounds=card.bounds;
+        if (!slot.matched && revealed(card.image)) { slot.face=card.image; opened.push_back(i); }
     }
     if (waiting_ && std::find(opened.begin(),opened.end(),*waiting_)!=opened.end()) waiting_.reset();
     for (unsigned a=0;a<opened.size();++a) for (unsigned b=a+1;b<opened.size() && !slots_[opened[a]].matched;++b)

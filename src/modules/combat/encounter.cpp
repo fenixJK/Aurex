@@ -121,14 +121,20 @@ public:
             if (enemy.name==enemy_.species && enemy.health_fraction) enemy_.progress->sample(*enemy.health_fraction,last_frame_);
         for (const auto& event:observed->recent_defeats)
             if (event.name==enemy_.species && event.seen>=entered_ && event.seen<=view.context.now) defeats_.insert(event.id);
-        if (count) clear_since_.reset();
-        else if ((!defeats_.empty() && defeats_.size()>=visible_peak_ && visible_peak_) || defeats_.size()>=enemy_.count) {
+        if (defeats_.size()>=enemy_.count) complete_=true;
+        else if (count || defeats_.empty() || std::any_of(observed->visible.value.begin(),observed->visible.value.end(),
+            [](const auto& enemy) { return enemy.name.empty(); })) clear_since_.reset();
+        else {
             if (!clear_since_) clear_since_=last_frame_;
-            complete_=defeats_.size()>=enemy_.count || last_frame_-*clear_since_>=Time(2000);
-            if (complete_ && !completed_at_) {
-                completed_at_=view.context.now;
-                if (enemy_.progress) enemy_.progress->finish(true);
-            }
+            const auto clear_for=last_frame_-*clear_since_;
+            complete_=defeats_.size()>=visible_peak_ && visible_peak_ && clear_for>=Time(2000);
+            // Leave an empty field after a partial result without crediting
+            // an enemy whose defeat could not be confirmed.
+            if (!complete_ && enemy_.count>1 && clear_for>=Time(5000)) session_finished_=true;
+        }
+        if (complete_ && !completed_at_) {
+            completed_at_=view.context.now;
+            if (enemy_.progress) enemy_.progress->finish(true);
         }
     }
     automation::Step next(const automation::View& view) override {
