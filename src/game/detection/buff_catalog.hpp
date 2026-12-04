@@ -30,7 +30,7 @@ struct BuffAppearance {
     double minimum_edge_similarity{.8};
     double maximum_noise_ratio{.4};
 };
-enum class BuffValueKind { presence, stacks, meter };
+enum class BuffValueKind { presence, stacks, meter, tide_multiplier };
 struct BuffMeter {
     std::array<int,3> color{};
     double minimum{},range{1};

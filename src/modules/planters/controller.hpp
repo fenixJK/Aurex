@@ -66,6 +66,7 @@ public:
     Outcome observe(std::uint64_t ticket,const ObservationContext& context,WallTime wall,const Observation<Placements>& placements,
         const Observation<HarvestEvidence>& harvested={});
     void input_finished(std::uint64_t ticket,const ObservationContext& context);
+    void recheck_placement(std::uint64_t ticket,const ObservationContext& context);
     void interrupt() noexcept;
     bool mark_missing(std::uint64_t plant);
     void record_occupied(const std::string& field);

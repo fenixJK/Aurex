@@ -2,6 +2,7 @@
 #include <QApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QSpinBox>
 #include <QStyle>
 #include <QToolButton>
@@ -13,6 +14,19 @@
 
 namespace hive {
 class OrderedRows final : public QWidget {
+    class Handle final : public QToolButton {
+    protected:
+        void paintEvent(QPaintEvent* event) override {
+            QToolButton::paintEvent(event);
+            QPainter painter(this);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(!isEnabled()?"#596b70":underMouse() || hasFocus()?"#c8f3cd":"#9fb7ad"));
+            const QPointF center=QRectF(rect()).center();
+            for (int x:{-2,2}) for (int y:{-4,0,4})
+                painter.drawEllipse(center+QPointF(x,y),1.1,1.1);
+        }
+    };
     struct Row { QWidget* widget; QSpinBox* priority; };
     std::vector<Row> rows_, original_;
     QVBoxLayout* layout_;
@@ -144,7 +158,7 @@ public:
         grip->setToolTip("Drag to change priority. Ctrl+Up/Down also moves this row.");
     }
     QToolButton* handle(QWidget* row) {
-        auto grip=new QToolButton; grip->setObjectName("order-handle"); grip->setText("≡"); grip->setFixedSize(24,26); bind(grip,row); return grip;
+        auto grip=new Handle; grip->setObjectName("order-handle"); grip->setFixedSize(24,26); bind(grip,row); return grip;
     }
     void add(QWidget* row,QSpinBox* priority) { rows_.push_back({row,priority}); sort(); }
     void sort() {

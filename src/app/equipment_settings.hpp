@@ -21,10 +21,12 @@ class EquipmentSettings final : public QWidget {
     QSpinBox* slot_;
     QButtonGroup* mode_;
     QCheckBox* with_backpack_;
+    QLabel* sprinkler_note_;
     bool loading_{};
     void restore() {
         loading_=true;
         equipment_->setCurrentIndex(std::max(0,equipment_->findText(settings_.value("equipment/sprinkler","None").toString())));
+        sprinkler_note_->setVisible(equipment_->currentText()!="Supreme");
         slot_->setValue(settings_.value("equipment/sprinklerSlot",1).toInt());
         mode_->button(std::clamp(settings_.value("conversion/mode",0).toInt(),0,3))->setChecked(true);
         interval_->setCurrentIndex(std::max(0,interval_->findData(settings_.value("conversion/minutes",30).toInt())));
@@ -38,6 +40,7 @@ class EquipmentSettings final : public QWidget {
         interval_->setVisible(mode_->checkedId()==2);
         with_backpack_->setVisible(mode_->checkedId()!=0);
         if(on_changed && !on_changed()) { restore(); return; }
+        sprinkler_note_->setVisible(equipment_->currentText()!="Supreme");
         settings_.setValue("equipment/sprinkler",equipment_->currentText());
         settings_.setValue("equipment/sprinklerSlot",slot_->value());
         settings_.setValue("conversion/mode",mode_->checkedId());
@@ -60,6 +63,10 @@ public:
         auto slot_row=new QHBoxLayout; slot_row->addWidget(new QLabel("Sprinkler slot"));
         slot_=new QSpinBox; slot_->setObjectName("core-sprinkler-slot"); slot_->setRange(1,7); slot_->setKeyboardTracking(false);
         slot_->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Fixed); slot_row->addWidget(slot_); slot_row->addStretch(); sprinkler->addLayout(slot_row);
+        sprinkler_note_=new QLabel("Select Supreme for field drift correction.");
+        sprinkler_note_->setObjectName("setting-note");
+        sprinkler_note_->setWordWrap(true);
+        sprinkler->addWidget(sprinkler_note_);
         sprinkler->addStretch();
         auto balloon=make_card("Hive balloon");
         mode_=new QButtonGroup(this); auto modes=new QGridLayout; modes->setSpacing(4);

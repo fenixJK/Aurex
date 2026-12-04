@@ -42,6 +42,8 @@ file(GLOB HIVE_BEE_ICONS CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/assets/bees/*.
 qt_add_resources(Aurex "bees" PREFIX "/bees" BASE "${PROJECT_SOURCE_DIR}/assets/bees" FILES ${HIVE_BEE_ICONS})
 qt_add_resources(Aurex "buffs" PREFIX "/buffs" BASE "${PROJECT_SOURCE_DIR}/assets/buffs" FILES ${HIVE_BUFF_ICONS})
 qt_add_resources(Aurex "branding" PREFIX "/branding" BASE "${PROJECT_SOURCE_DIR}/assets" FILES "${PROJECT_SOURCE_DIR}/assets/aurex.png")
+qt_add_resources(Aurex "controls" PREFIX "/controls" BASE "${PROJECT_SOURCE_DIR}/assets/controls"
+  FILES "${PROJECT_SOURCE_DIR}/assets/controls/spin-up.png" "${PROJECT_SOURCE_DIR}/assets/controls/spin-down.png")
 if(APPLE)
   target_sources(Aurex PRIVATE "${PROJECT_SOURCE_DIR}/assets/aurex.icns")
   set_source_files_properties("${PROJECT_SOURCE_DIR}/assets/aurex.icns" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")

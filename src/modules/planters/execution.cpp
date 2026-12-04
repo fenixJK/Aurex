@@ -34,13 +34,14 @@ class Execution final : public automation::Program {
     std::exception_ptr error_;
     std::optional<Assignment> assignment_;
     std::optional<std::uint64_t> harvest_;
-    std::set<std::uint64_t> deferred_;
+    std::set<std::uint64_t> deferred_,retried_harvests_;
     std::set<std::string> failed_fields_;
     std::set<std::string> unavailable_planters_;
     std::vector<Step> steps_;
     std::size_t action_step_{},loot_step_{},issued_{},acknowledged_{},confirmed_{},placements_{},harvests_{};
     unsigned recoveries_{};
     enum class Phase { select, initializing, planning, preparing, arriving, locating, approaching, baseline, acting, placed, confirming, verifying_placement, looting, departing, returning, checking_backpack, converting, done } phase_{Phase::select};
+    enum class PlacementRetry { none, returning, checking } placement_retry_{PlacementRetry::none};
     std::optional<ActivityStatus> pending_report_;
     Time started_{},deadline_{},planned_at_{},minimum_{},travel_started_{};
     bool leased_{},harvest_confirmed_{},passive_step_{};
@@ -126,6 +127,12 @@ class Execution final : public automation::Program {
         return next(view);
     }
     Step unconfirmed_placement(const View& view) {
+        if (placement_retry_==PlacementRetry::none && plan_.return_to) {
+            placement_retry_=PlacementRetry::returning;
+            pending_report_=ActivityStatus{"Retrying planter visit",planter_target()+" · checking for the planter once more",ActivityKind::recovery};
+            phase_=Phase::placed; publish(ExecutionStage::returning);
+            return next(view);
+        }
         settle_action();
         controller_->interrupt();
         pending_report_=ActivityStatus{"Planter needs review",planter_target()
@@ -134,7 +141,8 @@ class Execution final : public automation::Program {
         return next(view);
     }
     void observe_capacity(const View& view) {
-        if (harvest_ || (phase_!=Phase::baseline && phase_!=Phase::acting && phase_!=Phase::confirming)) return;
+        if (harvest_ || placement_retry_!=PlacementRetry::none
+            || (phase_!=Phase::baseline && phase_!=Phase::acting && phase_!=Phase::confirming)) return;
         const auto warning=placement_limit(view);
         const auto since=phase_==Phase::baseline?minimum_:placement_started_;
         if (!warning.usable(view.context,Time(2000),since+Time(1))) return;
@@ -142,10 +150,20 @@ class Execution final : public automation::Program {
         else if (capacity_armed_ && controller_ && controller_->ledger().pending && warning.captured>placement_started_)
             capacity_rejected_=true;
     }
-    void mark_missing() {
-        if (!harvest_ || !controller_->mark_missing(*harvest_)) return;
+    void note_missing_harvest() {
+        if (!harvest_) return;
+        if (retried_harvests_.insert(*harvest_).second) {
+            pending_report_=ActivityStatus{"Retrying planter visit",planter_target()+" · checking the saved field once more",ActivityKind::recovery};
+            return;
+        }
+        if (!controller_->mark_missing(*harvest_)) return;
         pending_report_=ActivityStatus{"Planter not found",selected_.field+" · slot reserved; correct or remove its timer",ActivityKind::failure};
         publish(ExecutionStage::checking);
+    }
+    Step leave_missing_harvest(const View& view) {
+        note_missing_harvest();
+        phase_=Phase::placed;
+        return next(view);
     }
     const Plant* due_plant(WallTime now) const {
         const Plant* due=nullptr;
@@ -232,7 +250,7 @@ class Execution final : public automation::Program {
         learn_travel_.reset();
         phase_=Phase::arriving; minimum_=travel_started_=view.context.now; publish(ExecutionStage::travelling);
         Navigate destination{plan_.destinations.at(selected_.field)};
-        if (!harvest_) destination.inventory_search=actions_->inspect(selected_);
+        if (!harvest_ && placement_retry_==PlacementRetry::none) destination.inventory_search=actions_->inspect(selected_);
         return emit(std::move(destination));
     }
     Step travel(const View& view) {
@@ -245,11 +263,16 @@ class Execution final : public automation::Program {
         return navigate(view);
     }
     Step complete_visit(const View& view) {
+        if (placement_retry_==PlacementRetry::returning) {
+            placement_retry_=PlacementRetry::checking;
+            return travel(view);
+        }
         if (!finish_reason_.empty()) {
             phase_=Phase::done; publish(ExecutionStage::finished);
             if (deferred_result_) return Defer{finish_reason_};
             return Done{finish_reason_};
         }
+        placement_retry_=PlacementRetry::none;
         phase_=Phase::select; placement_inventory_.reset(); selected_={}; assignment_.reset(); harvest_.reset(); harvest_confirmed_=false;
         minimum_=view.context.now; deadline_=view.context.now+Time(10000); publish(ExecutionStage::checking);
         return wait("Checking the next planter action");
@@ -328,7 +351,8 @@ public:
     }
     RunConfig config() const override { return plan_.config; }
     std::vector<game::FixedLabelQuery> fixed_labels() const override {
-        if (!harvest_ && (phase_==Phase::baseline || phase_==Phase::acting || phase_==Phase::confirming))
+        if (!harvest_ && placement_retry_==PlacementRetry::none
+            && (phase_==Phase::baseline || phase_==Phase::acting || phase_==Phase::confirming))
             return {placement_limit_query()};
         return {};
     }
@@ -346,14 +370,14 @@ public:
         }
     }
     ProgramFactory recovery(Interruption reason,const View& view) override {
-        if ((reason==Interruption::lost_observations || reason==Interruption::lost_route)
-            && (phase_==Phase::approaching || phase_==Phase::baseline || phase_==Phase::locating)) mark_missing();
         // A missing placement result cannot be fixed by resetting and repeating the placement.
         if (reason==Interruption::lost_observations && !harvest_
             && (phase_==Phase::acting || phase_==Phase::confirming || phase_==Phase::verifying_placement)) return {};
         const auto recover=reason==Interruption::death?plan_.death_recovery:plan_.route_recovery;
         if ((reason!=Interruption::death && reason!=Interruption::lost_route && reason!=Interruption::lost_observations)
             || !recover || recoveries_>=3) return {};
+        if (reason!=Interruption::death
+            && (phase_==Phase::approaching || phase_==Phase::baseline || phase_==Phase::locating)) note_missing_harvest();
         if (reason==Interruption::death && !selected_.field.empty()) failed_fields_.insert(selected_.field);
         ++recoveries_; resume_after_reconnect(view); return recover;
     }
@@ -364,6 +388,7 @@ public:
         planned_=false; cancelled_=false; error_={}; decision_={};
         assignment_.reset(); harvest_.reset(); steps_.clear(); placement_inventory_.reset();
         action_step_=loot_step_=0; issued_=acknowledged_=view.completed_steps;
+        placement_retry_=PlacementRetry::none;
         phase_=Phase::select; selected_={}; finish_reason_.clear(); deferred_result_=false; learn_travel_.reset();
         harvest_confirmed_=harvest_action_=initialized_=ready_for_travel_=false;
         capacity_armed_=capacity_rejected_=false;
@@ -409,7 +434,7 @@ public:
             const auto& local=snapshot.placements;
             if (!local.has_value(view.context,Time(2000),minimum_)) {
                 if (view.context.now<deadline_) return wait("Reading planter harvest prompt");
-                mark_missing(); phase_=Phase::placed; return next(view);
+                return leave_missing_harvest(view);
             }
             const bool locate=!local.value.identities.contains(identity(selected_));
             if (locate) if (auto approach=actions_->locate(selected_)) {
@@ -477,8 +502,9 @@ public:
                 selected_=due->stats; harvest_=due->id; assignment_.reset(); return travel(view);
             }
         }
+        const bool rechecking_placement=placement_retry_==PlacementRetry::checking;
         const bool at_field=(phase_==Phase::baseline && (harvest_ || !plan_.attempt_unscanned_placement))
-            || (phase_==Phase::confirming && harvest_);
+            || (phase_==Phase::confirming && (harvest_ || rechecking_placement));
         auto snapshot=at_field?source_->read_at(view,selected_):
             phase_==Phase::confirming?Snapshot{}:source_->read(view);
         const bool planning=phase_==Phase::select || phase_==Phase::planning || (phase_==Phase::baseline && !harvest_);
@@ -564,16 +590,14 @@ public:
             }
             if (!scan(view,snapshot)) {
                 if (view.context.now>=deadline_) {
-                    if (harvest_) { mark_missing(); phase_=Phase::placed; return next(view); }
+                    if (harvest_) return leave_missing_harvest(view);
                     throw ObservationUnavailable("Planter field state could not be confirmed");
                 }
                 return wait("Reading planters in the field");
             }
             if (view.context.now>=deadline_) throw ObservationUnavailable("Planter reading could not be completed");
             if (harvest_) {
-                if (!snapshot.placements.value.identities.contains(identity(selected_))) {
-                    mark_missing(); phase_=Phase::placed; return next(view);
-                }
+                if (!snapshot.placements.value.identities.contains(identity(selected_))) return leave_missing_harvest(view);
                 const auto& plants=controller_->ledger().plants;
                 const auto found=std::find_if(plants.begin(),plants.end(),[&](const Plant& p) { return p.id==*harvest_; });
                 if (now<ready_at(*found)) {
@@ -604,7 +628,7 @@ public:
         if (phase_==Phase::confirming) {
             auto evidence=harvest_ && scan(view,snapshot)?snapshot.placements:Observation<Placements>{};
             if (!harvest_) {
-                const auto prompt=source_->placement_visible(view);
+                const auto prompt=rechecking_placement?snapshot.harvest_prompt:source_->placement_visible(view);
                 if (prompt.usable(view.context,Time(2000),minimum_)) {
                     // A missing prompt/bar is not a complete scan of the field:
                     // the new planter can be behind the character or scenery.
@@ -655,9 +679,16 @@ public:
         } else if (phase_==Phase::arriving) {
             const auto seconds=(view.context.now-travel_started_).count()/1000.0;
             if (learn_travel_.value_or(false) && seconds>=1 && seconds<=1800) { controller_->record_travel(selected_.field,seconds); travel_.record(selected_.field,seconds); }
-            phase_=Phase::locating;
-            minimum_=view.context.now;
-            deadline_=view.context.now+Time(10000);
+            if (placement_retry_==PlacementRetry::checking) {
+                controller_->recheck_placement(controller_->ledger().pending->ticket,view.context);
+                placement_searched_=false;
+                phase_=Phase::confirming; minimum_=view.context.now+Time(1); deadline_=view.context.now+Time(10000);
+                publish(ExecutionStage::confirming);
+            } else {
+                phase_=Phase::locating;
+                minimum_=view.context.now;
+                deadline_=view.context.now+Time(10000);
+            }
         } else if (phase_==Phase::approaching) {
             begin_baseline(view);
         } else if (phase_==Phase::verifying_placement) {
@@ -668,7 +699,8 @@ public:
         } else if (phase_==Phase::acting && (action_step_==steps_.size() || (harvest_action_ && action_step_==1))) {
             if (!harvest_action_ || action_step_==1) controller_->input_finished(controller_->ledger().pending->ticket,view.context);
             phase_=Phase::confirming; minimum_=view.context.now+Time(1); deadline_=view.context.now+Time(10000); publish(ExecutionStage::confirming);
-        } else if (phase_==Phase::returning && plan_.conversion && plan_.conversion->enabled && (harvest_confirmed_ || plan_.conversion->every_return)) {
+        } else if (phase_==Phase::returning && placement_retry_!=PlacementRetry::returning
+            && plan_.conversion && plan_.conversion->enabled && (harvest_confirmed_ || plan_.conversion->every_return)) {
             phase_=Phase::checking_backpack; minimum_=view.context.now+Time(1); deadline_=view.context.now+Time(10000);
             publish(ExecutionStage::checking_backpack);
         }

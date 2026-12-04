@@ -16,7 +16,7 @@ std::string interrupt_key(const std::string& station) {
 std::vector<extensions::Setting> item_settings(const Plan& plan) {
     std::vector<extensions::Setting> result{{"ant-purchases","Pass purchase limit",0,0,100}};
     for (const auto* key:{"pickups-interrupt-gather","activities-interrupt-gather","blender-interrupt-gather","shrine-interrupt-gather"}) {
-        result.push_back({key,"Gather interrupt",false});
+        result.push_back({key,std::string_view(key)=="pickups-interrupt-gather"?"Allow gather interrupt":"Gather interrupt",false});
         result.back().help="Allow ready work in this tab to interrupt gathering.";
     }
     result.front().help="For Ant quests when no pass is available. Each costs 10 tickets. 0 disables purchases; limit is per macro session.";
@@ -165,8 +165,8 @@ extensions::Manifest module_manifest(const Plan& plan,std::string id,std::string
     if (requests) manifest.consumes.insert(extensions::RequestService::stations);
     for (const auto& station : plan.stations) for (auto& setting : manifest.settings)
         if (setting.id==features::visits::selection_key(station.id)) setting.initial=station.selected_by_default;
-    extensions::PageSection pickups{"pickups","Pickups"}; pickups.tab="Pickups"; pickups.columns=3;
-    extensions::PageSection games{"games","Memory Match"}; games.tab="Pickups";
+    extensions::PageSection pickups{"pickups","Station pickups"}; pickups.tab="Pickups"; pickups.columns=3;
+    extensions::PageSection games{"games","Memory Match games"}; games.tab="Pickups";
     for (const auto& station:plan.stations) {
         if (station.id=="Blender" || station.id=="Wind Shrine") continue;
         if (station.id=="Sticker Printer" || station.id=="Sticker Stack") continue;

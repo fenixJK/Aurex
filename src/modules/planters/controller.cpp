@@ -257,6 +257,15 @@ void Controller::input_finished(std::uint64_t ticket,const ObservationContext& c
     if (!transaction_ || !ledger_.pending || ledger_.pending->ticket!=ticket) throw std::logic_error("No matching planter action to confirm");
     transaction_->input_finished(context); confirmed_at_.reset();
 }
+void Controller::recheck_placement(std::uint64_t ticket,const ObservationContext& c) {
+    if (!ledger_.pending || ledger_.pending->ticket!=ticket || ledger_.pending->operation!=Operation::place || confirmed_at_)
+        throw std::logic_error("Only an unconfirmed placement can be checked again");
+    // Retain the saved intent and wait for evidence from the new visit.
+    // A verification retry never sends placement input.
+    Transaction check(Operation::place,identity(ledger_.pending->plant.stats),c,{},true);
+    check.input_finished(c);
+    transaction_=std::move(check);
+}
 void Controller::abandon_unstarted_placement(std::uint64_t ticket,WallTime wall) {
     if (!ledger_.pending || ledger_.pending->ticket!=ticket || ledger_.pending->operation!=Operation::place
         || !transaction_ || transaction_->input_was_finished())

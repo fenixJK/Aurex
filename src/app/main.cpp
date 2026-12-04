@@ -42,6 +42,7 @@
 #include <QApplication>
 #include <QMainWindow>
 #include <QHBoxLayout>
+#include <QGridLayout>
 #include <QVBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -103,6 +104,22 @@ protected:
 };
 enum class SetupStep { ready, permissions, move_speed, modules };
 
+struct PermissionControls {
+    QLabel* status{};
+    QPushButton* action{};
+    void set_allowed(bool allowed) const {
+        const QString text=allowed?"Allowed":"Permission needed";
+        if (status->text()==text) return;
+        status->setText(text);
+        action->setText(allowed?"Open Settings…":"Allow…");
+        for (QWidget* control:{static_cast<QWidget*>(status),static_cast<QWidget*>(action)}) {
+            control->setProperty("permission-needed",!allowed);
+            control->style()->unpolish(control); control->style()->polish(control);
+            control->update();
+        }
+    }
+};
+
 QWidget* card(QVBoxLayout* parent) {
     auto widget=new QWidget; widget->setObjectName("card"); parent->addWidget(widget); return widget;
 }
@@ -118,7 +135,8 @@ class Window final : public QMainWindow {
     bool permissions_ready_{};
     std::shared_ptr<const hive::game::MovementSpeedSource> movement_speed_;
     std::uint64_t window_id_{};
-    QLabel *permission_{}, *state_{}, *action_{};
+    PermissionControls capture_permissions_, input_permissions_;
+    QLabel *permission_note_{}, *state_{}, *action_{};
     QPushButton* pause_{};
     std::unique_ptr<hive::reporting::Discord> discord_;
     std::unique_ptr<hive::app::ClipRecorder> clips_;
@@ -157,7 +175,14 @@ class Window final : public QMainWindow {
         window_id_=id;
         auto p=desktop_->permissions();
         permissions_ready_=p.capture && p.input;
-        permission_->setText(QString("Screen capture: %1   ·   Input: %2\n%3").arg(p.capture?"Allowed":"Permission needed",p.input?"Allowed":"Permission needed",q(p.detail)));
+        auto* next_permission=p.capture?input_permissions_.action:capture_permissions_.action;
+        auto* focused=focusWidget();
+        const bool advance_focus=p.capture!=p.input && focused && focused!=next_permission
+            && focused->property("permission-needed").toBool();
+        capture_permissions_.set_allowed(p.capture);
+        input_permissions_.set_allowed(p.input);
+        if (advance_focus) next_permission->setFocus(Qt::OtherFocusReason);
+        if (permission_note_ && permission_note_->text()!=q(p.detail)) permission_note_->setText(q(p.detail));
     }
     void start_failed(const QString& reason) {
         start_timer_.stop(); initial_join_.reset(); routine_.reset(); pending_feature_.reset();
@@ -352,10 +377,20 @@ public:
         auto preview=new ActivityPreview; summary->addWidget(preview);
         bar->addLayout(summary,1);
         action_=label({},"muted"); action_->setTextFormat(Qt::PlainText);
-        pause_=new QPushButton("Pause after task"); pause_->setMinimumWidth(pause_->sizeHint().width()); pause_->setText("Pause"); pause_->setEnabled(false);
+        const auto reserve_button_width=[](QPushButton& button,const QStringList& labels) {
+            const auto initial=button.text();
+            int width=0;
+            for (const auto& label:labels) {
+                button.setText(label);
+                width=std::max(width,button.sizeHint().width());
+            }
+            button.setText(initial);
+            button.setFixedWidth(width);
+        };
+        pause_=new QPushButton("Pause"); reserve_button_width(*pause_,{"Pause","Pause after task","Cancel pause","Resume"}); pause_->setEnabled(false);
         auto stop=new QPushButton("Stop · Esc"); stop->setObjectName("stop"); stop->setEnabled(false);
-        auto start_macro=new QPushButton("Choose modules…"); start_macro->setObjectName("primary");
-        start_macro->setMinimumWidth(start_macro->sizeHint().width()); start_macro->setText("Start macro"); start_macro->setEnabled(false);
+        auto start_macro=new QPushButton("Start macro"); start_macro->setObjectName("primary");
+        reserve_button_width(*start_macro,{"Start macro","Choose modules…","Set permissions…","Set move speed…"}); start_macro->setEnabled(false);
         bar->addWidget(start_macro); bar->addWidget(pause_); bar->addWidget(stop); workspace_layout->addWidget(session_bar);
         auto player_speed=new hive::app::PlayerSpeed(settings_);
         auto settings_body=new QWidget; pages->addWidget(settings_body);
@@ -386,11 +421,33 @@ public:
         conversion_->configure(equipment->conversion()); session_.configure_conversion(conversion_);
         auto connection=new QVBoxLayout(card(connection_page)); connection->setContentsMargins(10,10,10,10);
         connection->addWidget(label("Roblox permissions","title"));
-        permission_=label({},"muted"); connection->addWidget(permission_); auto permissions_row=new QHBoxLayout; auto screen_permission=new QPushButton("Allow screen capture"); auto input_permission=new QPushButton("Allow input"); permissions_row->addWidget(screen_permission); permissions_row->addWidget(input_permission); connection->addLayout(permissions_row);
+        auto permission_grid=new QGridLayout;
+        permission_grid->setHorizontalSpacing(12); permission_grid->setVerticalSpacing(6);
+        permission_grid->setColumnStretch(0,1);
+        connection->addLayout(permission_grid);
+        const auto permission_row=[permission_grid](int row,const QString& name,const QString& id) {
+            permission_grid->addWidget(label(name),row,0);
+            auto status=label({},"permission-status"); status->setAccessibleName(name+" status");
+            status->setWordWrap(false);
+            permission_grid->addWidget(status,row,1);
+            auto action=new QPushButton("Open Settings…");
+            action->setObjectName(id); action->setAccessibleName(name+" settings");
+            action->setCursor(Qt::PointingHandCursor);
+            action->setMinimumWidth(action->sizeHint().width());
+            permission_grid->addWidget(action,row,2);
+            return PermissionControls{status,action};
+        };
 #ifdef Q_OS_MACOS
-        screen_permission->setText("Screen Recording…");input_permission->setText("Accessibility…");
+        capture_permissions_=permission_row(0,"Screen Recording","screen-permission");
+        input_permissions_=permission_row(1,"Accessibility","input-permission");
+#else
+        capture_permissions_=permission_row(0,"Screen capture","screen-permission");
+        input_permissions_=permission_row(1,"Input control","input-permission");
+        capture_permissions_.action->hide(); input_permissions_.action->hide();
+        permission_note_=label({},"muted"); connection->addWidget(permission_note_);
 #endif
-        screen_permission->setObjectName("screen-permission");input_permission->setObjectName("input-permission");
+        auto* screen_permission=capture_permissions_.action;
+        auto* input_permission=input_permissions_.action;
         auto hive_settings=new QVBoxLayout(card(player_page));
         hive_settings->addWidget(label("Hive & travel","title"));
         auto existing_hive=new QComboBox;
@@ -631,8 +688,6 @@ public:
             if (!desktop_->permissions().capture) throw std::runtime_error("Screen capture permission is required");
             return hive::app::pick_window_point(*desktop_,desktop_->inspect(selected()).window,QString::fromStdString(prompt),this);
         },[this](const std::string& id,const std::map<std::string,QWidget*>& sections,QWidget* parent)->QWidget* {
-            if (id=="hive.native-planters") if (const auto summary=sections.find("plan-overview");summary!=sections.end())
-                hive::features::planters::add_planter_timer_summary(native_modules_.planters.account,summary->second);
             return id=="hive.native-accounts"?new hive::features::accounts::Page(native_modules_.accounts,parent,sections):nullptr;
         });
         const auto update_hotbar=[this,equipment] {

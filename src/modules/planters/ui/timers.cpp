@@ -33,7 +33,6 @@ QString pretty(const std::string& name) {
 QString remaining(WallTime due,WallTime current) {
     if (due<=current) return "Ready";
     const auto minutes=std::chrono::duration_cast<std::chrono::minutes>(due-current+std::chrono::seconds(59)).count();
-    if (minutes<60) return QString("%1m").arg(minutes);
     return QString("%1h %2m").arg(minutes/60).arg(minutes%60,2,10,QChar('0'));
 }
 class Timers final : public QWidget {
@@ -165,32 +164,5 @@ public:
 }
 QWidget* planter_timers(std::shared_ptr<Account> account,QWidget* parent) {
     return new Timers(std::move(account),parent);
-}
-void add_planter_timer_summary(std::shared_ptr<Account> account,QWidget* card) {
-    auto detail=new QLabel(card);
-    detail->setObjectName("section-summary"); detail->setTextFormat(Qt::PlainText); detail->setWordWrap(true);
-    card->layout()->addWidget(detail);
-    const auto refresh=[detail,account=std::move(account)] {
-        const auto plants=account->plants();
-        unsigned uncertain=0;
-        const Plant* next{};
-        for (const auto& plant:plants) {
-            if (plant.missing) ++uncertain;
-            else if (!next || ready_at(plant)<ready_at(*next)) next=&plant;
-        }
-        QString text=plants.empty()?"No saved planters":QString("%1 %2 tracked").arg(plants.size()).arg(plants.size()==1?"slot":"slots");
-        if (uncertain) text+=QString(" · %1 to review in Timers").arg(uncertain);
-        if (account->busy()) text+="\nPlanter work in progress";
-        else if (next) {
-            const auto due=ready_at(*next),current=now();
-            text+="\n"+pretty(next->stats.planter)+" · "+QString::fromStdString(next->stats.field)+
-                (due<=current?" · Estimated ready now":" · Estimated ready in "+remaining(due,current));
-        }
-        if (detail->text()!=text) detail->setText(text);
-    };
-    refresh();
-    auto timer=new QTimer(detail);
-    QObject::connect(timer,&QTimer::timeout,detail,[detail,refresh] { if (detail->isVisible()) refresh(); });
-    timer->start(3000);
 }
 }

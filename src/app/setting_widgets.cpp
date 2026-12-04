@@ -148,21 +148,28 @@ public:
         auto bar=new QHBoxLayout; bar->setSpacing(6); layout->addLayout(bar);
         fields_=new QTabBar; fields_->setObjectName("collection-fields"); fields_->setExpanding(false);
         fields_->setMovable(true); fields_->setDrawBase(false); fields_->setUsesScrollButtons(true);
-        fields_->setToolTip("Drag to change the order."); bar->addWidget(fields_,1);
-        add_=new QPushButton; add_->setText("+ "+q(label)); add_->setObjectName("collection-add");
+        fields_->setToolTip("Drag to change the order.");
+        if (field_settings) fields_->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Fixed);
+        bar->addWidget(fields_,field_settings?0:1);
+        const auto add_text=field_settings?QString("Add field…"):"+ "+q(label);
+        add_=new QPushButton(add_text); add_->setObjectName("collection-add");
         available_=new QMenu(add_); add_->setMinimumWidth(88); bar->addWidget(add_);
+        if (field_settings) bar->addStretch();
         connect(add_,&QPushButton::clicked,this,[this] { available_->popup(add_->mapToGlobal(QPoint(0,add_->height()))); });
-        auto reset=new QPushButton(field_settings?"Reset this field":"Defaults"); defaults_=reset; reset->setObjectName("collection-defaults"); bar->addWidget(reset);
+        auto reset=new QPushButton(field_settings?"Reset this field":"Defaults"); defaults_=reset; reset->setObjectName("collection-defaults");
         if (field_settings) reset->setToolTip("Restore defaults for the selected field. Shared settings and field order stay as they are.");
         copy_=new QPushButton("Copy"); copy_->setObjectName("collection-copy");
         paste_=new QPushButton("Paste"); paste_->setObjectName("collection-paste");
         copy_->setToolTip("Copy this field's settings.");
         paste_->setToolTip("Paste settings for this field from Aurex or Natro.");
-        bar->insertWidget(bar->count()-1,copy_); bar->insertWidget(bar->count()-1,paste_);
+        for (auto* button:{copy_,paste_,reset}) {
+            button->setProperty("field-edit-action",field_settings);
+            bar->addWidget(button);
+        }
         connect(copy_,&QPushButton::clicked,this,[this] { if (copy && !current().empty()) copy(current()); });
         connect(paste_,&QPushButton::clicked,this,[this] { if (paste && !current().empty()) paste(current()); });
         pages_=new QStackedWidget; pages_->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Maximum); layout->addWidget(pages_);
-        empty_=text("Use “+ "+q(label)+"” to add an item.","muted"); layout->addWidget(empty_);
+        empty_=text(field_settings?"Add a field to start gathering.":"Use “"+add_text+"” to add an item.","muted"); layout->addWidget(empty_);
         for(const auto& choice:choices) {
             auto panel=new QWidget; auto sections=new QVBoxLayout(panel); sections->setContentsMargins(0,0,0,0); sections->setSpacing(8); sections->setAlignment(Qt::AlignTop);
             editors_[choice]=panel; pages_->addWidget(panel);

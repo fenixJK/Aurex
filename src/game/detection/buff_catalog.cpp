@@ -55,6 +55,16 @@ BuffAppearance profile(const BuffProfile& profile) {
     result.pixel_error_limit=8;result.upscaled_pixel_slack=20;
     return result;
 }
+BuffDefinition tide_blessing() {
+    auto result=summary({"Tide Blessing",1,"tide"},{145,194,253},18);
+    result.value_kind=BuffValueKind::tide_multiplier;
+    BuffAppearance wave{&tide_wave_icon,{2,2,34,24},-2,2,100};
+    wave.specificity=2;
+    wave.normalization=BuffNormalization::rows;
+    wave.color_checks={{{1,34,3,2},{145,194,253},{35,35,60}}};
+    result.appearances.push_back(wave);
+    return result;
+}
 }
 std::span<const BuffDefinition> report_buff_definitions() {
     static const std::vector<BuffDefinition> definitions{
@@ -66,7 +76,7 @@ std::span<const BuffDefinition> report_buff_definitions() {
         summary({"Balloon Blessing",100,"balloon"},{200,202,60},30,{},false),
         summary({"Bubble Bloat",6,"bloat"},{72,128,204},18,BuffMeter{{72,128,204},1,5}),
         summary({"Mondo Blessing",10,"mondo"},{190,162,173},25),
-        summary({"Tide Blessing",1,"tide"},{145,194,253},18,BuffMeter{{145,194,253},1.01,.19})
+        tide_blessing()
     };
     return definitions;
 }

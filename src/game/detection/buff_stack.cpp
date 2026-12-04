@@ -2,6 +2,7 @@
 #include "buff_counters.hpp"
 #include "buff_counter_variants.hpp"
 #include "native_buff_counters.hpp"
+#include "tide_buff_counters.hpp"
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
@@ -41,24 +42,27 @@ struct CaptionReference {
     unsigned number_offset;
     double calibration;
 };
+CaptionReference caption_reference(const BuffCounter& counter,unsigned style=0,double calibration=0) {
+    CaptionReference r;r.value=counter.value;r.style=style;r.calibration=calibration;r.number_offset=counter.number_offset;
+    r.image.create(counter.height,counter.width,CV_32F);
+    for(int y=0;y<r.image.rows;++y)for(int x=0;x<r.image.cols;++x)
+        r.image.at<float>(y,x)=((counter.rows[y]>>(x*2))&3)/3.f;
+    cv::Mat outline,background;
+    cv::dilate(r.image,outline,cv::Mat::ones(3,3,CV_8U));
+    cv::compare(outline,.1,r.outline,cv::CMP_GT);
+    cv::compare(r.image,.3,r.strokes,cv::CMP_GT);
+    cv::bitwise_not(r.strokes,background);
+    cv::distanceTransform(background,r.distance,cv::DIST_L2,5);
+    r.stroke_pixels=cv::countNonZero(r.strokes);
+    return r;
+}
 const std::vector<CaptionReference>& caption_references() {
     static const auto references=[] {
         std::vector<CaptionReference> result;
         const auto add=[&](const auto& counters,double calibration,unsigned style) {
             for(const auto& counter:counters) {
                 if(!counter.number_offset || counter.number_offset>=unsigned(counter.width))continue;
-                CaptionReference r;r.value=counter.value;r.style=style;r.calibration=calibration;r.number_offset=counter.number_offset;
-                r.image.create(counter.height,counter.width,CV_32F);
-                for(int y=0;y<r.image.rows;++y)for(int x=0;x<r.image.cols;++x)
-                    r.image.at<float>(y,x)=((counter.rows[y]>>(x*2))&3)/3.f;
-                cv::Mat outline,background;
-                cv::dilate(r.image,outline,cv::Mat::ones(3,3,CV_8U));
-                cv::compare(outline,.1,r.outline,cv::CMP_GT);
-                cv::compare(r.image,.3,r.strokes,cv::CMP_GT);
-                cv::bitwise_not(r.strokes,background);
-                cv::distanceTransform(background,r.distance,cv::DIST_L2,5);
-                r.stroke_pixels=cv::countNonZero(r.strokes);
-                result.push_back(std::move(r));
+                result.push_back(caption_reference(counter,style,calibration));
             }
         };
         // Wider, heavier references fit several neighboring digit shapes more
@@ -270,5 +274,32 @@ std::optional<unsigned> read_buff_stack(const DetectionInput& input,Rect cell,do
     // the style penalty and rejects otherwise clear small captions.
     if(rank.distinct())return rank.value;
     return {};
+}
+std::optional<double> read_tide_multiplier(const DetectionInput& input,Rect cell,double scale) {
+    if(input.cancelled && input.cancelled())return {};
+    auto sample=sample_caption(input.frame,cell,scale);
+    if(!sample)return {};
+    static const auto references=[] {
+        std::array<std::vector<CaptionReference>,2> result;
+        for(const auto& counter:tide_decimal_counters)result[0].push_back(caption_reference(counter));
+        for(const auto& counter:tide_integer_counters)result[1].push_back(caption_reference(counter));
+        return result;
+    }();
+    std::array<double,121> qualities;
+    qualities.fill(-1000);
+    for(const auto& reference:references[0]) {
+        if(input.cancelled && input.cancelled())return {};
+        auto& quality=qualities[reference.value];
+        quality=std::max(quality,match_caption(reference,*sample).quality);
+    }
+    const auto decimal=rank_captions(qualities);
+    if(!decimal.confident())return {};
+    // Surge shares the wave artwork. A plausible integer caption is competing
+    // evidence even when its individual digits are too close to call.
+    for(const auto& reference:references[1]) {
+        if(input.cancelled && input.cancelled())return {};
+        if(match_caption(reference,*sample).quality>=decimal.best-minimum_margin)return {};
+    }
+    return decimal.value/100.;
 }
 }

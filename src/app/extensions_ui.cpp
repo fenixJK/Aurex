@@ -76,8 +76,7 @@ struct ExtensionsUi::Page {
     ModulePlot* plot{};
     QLabel* plot_status{};
     std::vector<QPushButton*> plot_commands,plot_exports;
-    struct Summary { QLabel* label; QToolButton* disclosure; };
-    std::map<std::string,Summary> summaries;
+    std::map<std::string,QLabel*> summaries;
     ModuleMetrics* metrics{};
     bool active{};
     std::optional<bool> busy;
@@ -155,7 +154,7 @@ ExtensionsUi::ExtensionsUi(Navigation* navigation,QStackedWidget* pages,QString 
     layout->addLayout(heading);
     layout->addWidget(text("Turn on the modules you want to use.","muted"));
     message_=text({},"muted"); message_->hide(); layout->addWidget(message_);
-    priority_card_=new QWidget; priority_card_->setObjectName("card"); layout->addWidget(priority_card_);
+    priority_card_=new QWidget; priority_card_->setObjectName("card");
     auto priority_layout=new QVBoxLayout(priority_card_); priority_layout->setContentsMargins(10,7,10,5); priority_layout->setSpacing(3);
     auto priority_heading=new QHBoxLayout;
     priority_heading->setSpacing(12);
@@ -172,6 +171,7 @@ ExtensionsUi::ExtensionsUi(Navigation* navigation,QStackedWidget* pages,QString 
         if (!busy_()) perform([&] { set_run_order(run_order()); });
     });
     auto sections=new QWidget; list_=new QVBoxLayout(sections); list_->setContentsMargins(0,0,0,0); list_->setSpacing(6); list_->addStretch(); layout->addWidget(sections);
+    layout->addWidget(priority_card_);
     layout->addStretch(); pages_->addWidget(manager_); navigation_->addItem("Modules"); navigation_->setModuleStart(navigation_->count());
     connect(reload_,&QAction::triggered,this,[this] {
         if(busy_()) return;
@@ -250,10 +250,10 @@ void ExtensionsUi::refresh_list() {
         if (page->error) { page->error->setText(q(entry.issue)); page->error->setVisible(!entry.issue.empty()); }
         if (!page->summaries.empty()) {
             const auto summaries=entry.setting_summaries();
-            for (const auto& [key,summary]:page->summaries) {
+            for (const auto& [key,label]:page->summaries) {
                 const auto found=summaries.find(key);
-                summary.label->setText(found==summaries.end()?QString{}:q(found->second));
-                summary.label->setVisible(!summary.label->text().isEmpty() && (!summary.disclosure || !summary.disclosure->isChecked()));
+                label->setText(found==summaries.end()?QString{}:q(found->second));
+                label->setVisible(!label->text().isEmpty());
             }
         }
         if (page->warning) {
@@ -321,6 +321,9 @@ void ExtensionsUi::reconcile() {
         page->enabled->setFixedWidth(page->enabled->sizeHint().width());
         header->addWidget(page->enabled);
         page->open=new QPushButton("Settings"); header->addWidget(page->open);
+        page->open->setObjectName("module-settings");
+        page->open->setAccessibleName(q(entry.manifest.name)+" settings");
+        page->open->setCursor(Qt::PointingHandCursor);
         connect(page->open,&QPushButton::clicked,this,[this,id] { navigation_->setCurrentRow(pages_->indexOf(extension_pages_.at(id)->widget)); });
         auto scroll=new QScrollArea; scroll->setWidgetResizable(true); scroll->setFrameShape(QFrame::NoFrame);
         page->widget=scroll; scroll->setObjectName("feature-settings"); scroll->setProperty("feature-id",q(id));
@@ -427,7 +430,7 @@ void ExtensionsUi::build_page(const std::string& id) {
         return field->hidden;
     });
     std::erase_if(sections,[](const auto& section) {
-        return section.settings.empty() && !section.metrics && section.description.empty() && section.tool.empty() && !section.summary_card;
+        return section.settings.empty() && !section.metrics && section.description.empty() && section.tool.empty();
     });
     std::map<std::string,CollectionEditor*> collections;
     for (const auto& section:sections) if(!section.collection.empty() && !collections.contains(section.collection)) {
@@ -526,6 +529,18 @@ void ExtensionsUi::build_page(const std::string& id) {
     };
     std::set<std::string> row_headings;
     std::map<std::string,int> row_widths;
+    const auto measure_labels=[&](const extensions::PageSection& section,std::vector<int>& widths,unsigned columns) {
+        for (std::size_t i=0;i<section.settings.size();++i) {
+            const auto& field=*std::find_if(entry.manifest.settings.begin(),entry.manifest.settings.end(),[&](const auto& f) { return f.id==section.settings[i]; });
+            if (std::holds_alternative<int>(field.initial) || std::holds_alternative<std::string>(field.initial))
+                widths[i%columns]=std::max(widths[i%columns],font_metrics.horizontalAdvance(q(field.label)));
+        }
+    };
+    std::vector<int> field_labels(4);
+    for (const auto& section:sections) {
+        if (section.collection=="fields" && section.inline_labels && section.choice==collections.at("fields")->current())
+            measure_labels(section,field_labels,section.columns);
+    }
     for (const auto& section:sections) if (section.row && section.order_group.empty())
         row_widths[section.tab]=std::max(row_widths[section.tab],font_metrics.horizontalAdvance(q(section.title)));
     for (const auto& section : sections) {
@@ -552,12 +567,14 @@ void ExtensionsUi::build_page(const std::string& id) {
                 ordered=new OrderedRows; ordered_groups[key]=ordered; page->ordered_rows.push_back(ordered);
                 auto target=destination(section);
                 auto header=new QWidget; auto headings=new QGridLayout(header);
-                headings->setContentsMargins(0,0,0,0); headings->setHorizontalSpacing(8);
+                header->setObjectName("ordered-headings");
+                headings->setContentsMargins(0,0,0,4); headings->setHorizontalSpacing(8);
                 auto& widths=ordered_widths[key]; widths.push_back(0);
                 for(const auto& row:sections) if(row.order_group==section.order_group && row.tab==section.tab)
                     widths[0]=std::max(widths[0],font_metrics.horizontalAdvance(q(row.title))+32);
-                auto label=q(section.order_group); label[0]=label[0].toUpper();
-                headings->addWidget(text(label,"muted"),0,0);
+                auto label=q(section.order_group); label[0]=label[0].toUpper(); label+=" priority";
+                widths[0]=std::max(widths[0],font_metrics.horizontalAdvance(label)+8);
+                headings->addWidget(text(label,"ordered-title"),0,0);
                 for(std::size_t i=0;i<section.settings.size();++i) {
                     const auto& field=*std::find_if(entry.manifest.settings.begin(),entry.manifest.settings.end(),[&](const auto& f) { return f.id==section.settings[i]; });
                     widths.push_back(std::max(80,font_metrics.horizontalAdvance(q(field.label))));
@@ -565,7 +582,8 @@ void ExtensionsUi::build_page(const std::string& id) {
                 }
                 int width=8*(int(widths.size())-1);
                 for(std::size_t i=0;i<widths.size();++i) { headings->setColumnMinimumWidth(int(i),widths[i]); width+=widths[i]; }
-                header->setFixedWidth(width); ordered->setFixedWidth(width);
+                headings->setColumnStretch(int(widths.size()),1);
+                ordered->setFixedWidth(width);
                 target->addWidget(header); target->addWidget(ordered);
             } else ordered=ordered_groups.at(key);
             const auto& field=*std::find_if(entry.manifest.settings.begin(),entry.manifest.settings.end(),[&](const auto& f) { return f.id==section.order_setting; });
@@ -573,29 +591,17 @@ void ExtensionsUi::build_page(const std::string& id) {
             page->controls[field.id]=priority;
         }
         auto section_layout=new QVBoxLayout(group); section_layout->setContentsMargins(0,0,0,0); section_layout->setSpacing(ordered?1:5);
-        auto summary=text({},"section-summary"); summary->hide();
-        QToolButton* disclosure{};
         if (section.collapsed) {
-            auto toggle=new app::DisclosureButton(q(section.title)); disclosure=toggle;
+            auto toggle=new app::DisclosureButton(q(section.title));
             toggle->setObjectName("module-toggle-"+q(section.id));
-            auto heading=new QHBoxLayout;
-            heading->addWidget(toggle); heading->addWidget(summary,1); heading->addStretch();
-            section_layout->addLayout(heading);
+            section_layout->addWidget(toggle);
             auto body=new QWidget; section_layout->addWidget(body); body->hide();
-            connect(toggle,&QToolButton::toggled,body,[body,summary](bool open) {
-                body->setVisible(open); summary->setVisible(!open && !summary->text().isEmpty());
-            });
+            connect(toggle,&QToolButton::toggled,body,&QWidget::setVisible);
             section_layout=new QVBoxLayout(body); section_layout->setContentsMargins(0,0,0,0); section_layout->setSpacing(8);
-        } else if (section.summary_card) {
-            group->setProperty("summary-card",true);
-            section_layout->setContentsMargins(10,7,10,7); section_layout->setSpacing(3);
-            section_layout->addWidget(text(q(section.title),"title"));
-            section_layout->addWidget(summary);
         } else if (!compact && !std::any_of(commands.begin(),commands.end(),[&](const auto& command) {return command.plot && command.tool==section.tool;}) && !section.title.empty() && section.title!=section.tab && !section.row && !(section.settings.size()==1 && collections.contains(section.settings.front()))) section_layout->addWidget(text(q(section.title),"section-heading"));
         if (!section.description.empty() && !(section.settings.size()==1 && collections.contains(section.settings.front()))) section_layout->addWidget(text(q(section.description),"muted"));
         if (!section.settings.empty()) {
             auto settings=new QWidget; auto settings_layout=new QVBoxLayout(settings);
-            if (section.summary_card) settings->setObjectName("summary-controls");
             settings_layout->setContentsMargins(0,0,0,0); settings_layout->setSpacing(6);
             auto form=new QGridLayout; form->setVerticalSpacing(dense?4:6); form->setHorizontalSpacing(8);
             const bool inline_labels=section.inline_labels && !section.row && !selection_only;
@@ -603,12 +609,8 @@ void ExtensionsUi::build_page(const std::string& id) {
             const bool packed=inline_labels && section.collection.empty()
                 && std::none_of(section.settings.begin(),section.settings.end(),[&](const auto& key) { return collections.contains(key); });
             if(packed) form->setHorizontalSpacing(24);
-            std::vector<int> label_widths(columns);
-            for(std::size_t i=0;i<section.settings.size();++i) {
-                const auto& field=*std::find_if(entry.manifest.settings.begin(),entry.manifest.settings.end(),[&](const auto& f) { return f.id==section.settings[i]; });
-                if(std::holds_alternative<int>(field.initial) || std::holds_alternative<std::string>(field.initial))
-                    label_widths[i%columns]=std::max(label_widths[i%columns],font_metrics.horizontalAdvance(q(field.label)));
-            }
+            auto label_widths=section.collection=="fields"?field_labels:std::vector<int>(columns);
+            if (inline_labels) measure_labels(section,label_widths,columns);
             const int first_row=section.row && !ordered && row_headings.insert(section.tab).second?1:0;
             if (ordered) {
                 const auto& widths=ordered_widths.at(section.tab+"/"+section.order_group);
@@ -675,9 +677,9 @@ void ExtensionsUi::build_page(const std::string& id) {
             }
             settings_layout->addLayout(form); section_layout->addWidget(settings);
         }
+        auto summary=text({},"section-summary"); summary->hide();
         if (ordered) summary->setContentsMargins(28,0,0,0);
-        page->summaries[section.id]={summary,disclosure};
-        if (!disclosure && !section.summary_card) section_layout->addWidget(summary);
+        page->summaries[section.id]=summary; section_layout->addWidget(summary);
         if (section.metrics) { page->metrics=new ModuleMetrics; section_layout->addWidget(page->metrics); }
         if(ordered) ordered->add(group,priority);
         else if(!section.collection.empty()) collections.at(section.collection)->addSection(section.choice,group);

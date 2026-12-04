@@ -6,8 +6,51 @@
 #include "conversation.hpp"
 #include <algorithm>
 #include <array>
+#include <opencv2/imgproc.hpp>
 
 namespace hive::game {
+namespace {
+bool compact_respawn_controls(const Frame& frame) {
+    // The compact sidebar stacks Leave above Respawn. The shortcut boxes
+    // stay legible at viewport sizes where the captions are only a few pixels tall.
+    const int top=int(frame.height*.82),width=int(frame.width*.22);
+    if (width<20 || frame.height-top<20) return false;
+    const cv::Mat pixels(frame.height,frame.width,CV_8UC4,const_cast<std::uint8_t*>(frame.rgba.data()));
+    const auto sidebar=pixels(cv::Rect(0,top,width,frame.height-top));
+    cv::Mat ink;
+    cv::cvtColor(sidebar,ink,cv::COLOR_RGBA2GRAY);
+    cv::threshold(ink,ink,90,255,cv::THRESH_BINARY);
+    std::vector<std::vector<cv::Point>> contours;
+    std::vector<cv::Vec4i> hierarchy;
+    cv::findContours(ink,contours,hierarchy,cv::RETR_CCOMP,cv::CHAIN_APPROX_SIMPLE);
+    std::vector<cv::Rect> shortcuts;
+    for (std::size_t i=0;i<contours.size();++i) {
+        if (hierarchy[i][3]>=0 || hierarchy[i][2]<0) continue;
+        const auto box=cv::boundingRect(contours[i]);
+        if (box.height<6 || box.height>ink.rows/3 || std::abs(box.width-box.height)>box.height*.25) continue;
+        const auto hole=cv::boundingRect(contours[hierarchy[i][2]]);
+        if (hole.area()>=box.area()*.4) shortcuts.push_back(box);
+    }
+    for (const auto& leave:shortcuts) {
+        const int h=leave.height;
+        const int y=leave.y+h/2,left=leave.x-h*2,right=leave.x+leave.width+h*3;
+        if (left<0 || right>=sidebar.cols) continue;
+        // The primary Leave button extends well past its outlined shortcut.
+        const auto blue=[&](int x) {
+            const auto p=sidebar.at<cv::Vec4b>(y,x);
+            return p[2]-p[0]>=24 && p[2]-p[1]>=16;
+        };
+        if (!blue(left) || !blue(right)) continue;
+        for (const auto& respawn:shortcuts) {
+            const int gap=respawn.y-leave.y;
+            if (gap>=h*1.4 && gap<=h*2.6 && std::abs(leave.x-respawn.x)<=h*.8
+                && std::abs(h-respawn.height)<=h*.25 && ink.rows-respawn.br().y<=h*2)
+                return true;
+        }
+    }
+    return false;
+}
+}
 Observation<bool> read_empty_health_bar(const Frame& frame,std::uint64_t generation) {
     Observation<bool> result{Knowledge::unknown,false,frame.captured,frame.window,generation};
     if (!frame.valid() || !frame.window.bounds.valid() || !generation || frame.window.bounds.width<300) return result;
@@ -88,6 +131,11 @@ Observation<RespawnView> read_respawn_menu(const Frame& f,std::uint64_t generati
             result.value={RespawnScreen::menu,{}};
             return result;
         }
+    }
+    if (compact_respawn_controls(f)) {
+        result.knowledge=Knowledge::present;
+        result.value={RespawnScreen::menu,{}};
+        return result;
     }
     result.knowledge=Knowledge::absent;
     return result;

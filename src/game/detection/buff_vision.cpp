@@ -300,6 +300,11 @@ BuffScan scan_buffs(const DetectionInput& input,const BuffBar& layout,std::span<
 BuffState read_buff_value(const DetectionInput& input,const BuffBar& layout,const BuffDefinition& definition,Rect cell) {
     BuffState result{std::string(definition.type.name),true};
     if(definition.value_kind==BuffValueKind::presence) {result.stacks=1;return result;}
+    if(definition.value_kind==BuffValueKind::tide_multiplier) {
+        result.value=read_tide_multiplier(input,cell,layout.scale);
+        if(!result.value)result.active.reset();
+        return result;
+    }
     if(definition.value_kind==BuffValueKind::meter) {
         if(definition.meter)result.value=meter_level(input.frame,cell,layout.scale,*definition.meter);
         return result;
@@ -328,6 +333,7 @@ BuffState read_buff_value(const DetectionInput& input,const BuffBar& layout,cons
 BuffState read_buff_candidates(const DetectionInput& input,const BuffBar& layout,const BuffDefinition& definition,
     std::span<const BuffMatch> matches,std::size_t definition_index) {
     BuffState result{std::string(definition.type.name),true};
+    if(definition.value_kind==BuffValueKind::tide_multiplier)result.active.reset();
     unsigned strength=0;bool conflict=false;
     for(const auto& match:matches) {
         if(match.definition!=definition_index)continue;

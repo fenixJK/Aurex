@@ -101,6 +101,7 @@ public:
             hide(); return;
         }
         setGeometry(QRect(page->mapTo(parentWidget(),QPoint{}),page->size()));
+        tint_.setAlphaF(animation_.startValue().toReal());
         raise(); show(); animation_.start();
     }
 protected:

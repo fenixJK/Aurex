@@ -2,6 +2,13 @@
 #include <algorithm>
 
 namespace hive::workflows {
+namespace {
+std::string unconfirmed_checkpoint(const CheckpointPlan& plan) {
+    if (plan.completion==CheckpointCompletion::launch) return "Couldn't confirm the transport prompt before launch";
+    if (plan.detector=="hive.proximity") return "Couldn't find your hive";
+    return "Couldn't confirm the route checkpoint ("+plan.detector+")";
+}
+}
 bool uses_camera(const CheckpointPlan& plan) {
     if (plan.camera) return true;
     const auto camera=[](const Action& action) {
@@ -179,7 +186,12 @@ void Checkpoint::update(const ObservationContext& c,const Observation<bool>& det
         fail(CheckpointFailure::context,"Checkpoint context changed"); return;
     }
     last_=c.now;
-    if (c.now-started_.now>=plan_.timeout) { fail(launched_?CheckpointFailure::interrupted:CheckpointFailure::timeout,"Checkpoint was not confirmed before its deadline"); return; }
+    if (c.now-started_.now>=plan_.timeout) {
+        if (launched_) fail(CheckpointFailure::interrupted,"Transport movement timed out");
+        else if (plan_.completion==CheckpointCompletion::movement) fail(CheckpointFailure::timeout,"Route movement timed out");
+        else fail(CheckpointFailure::timeout,unconfirmed_checkpoint(plan_));
+        return;
+    }
     try {
         if (!plan_.path.empty() || !plan_.nudge_path.empty() || !plan_.sequence.empty()) speed_->observe(c,speed);
         if (!owned_) {
@@ -265,7 +277,9 @@ void Checkpoint::update(const ObservationContext& c,const Observation<bool>& det
                 plan_.path.clear(); plan_.nudge_path.clear();
                 nudging_=false; index_=0; stage_=CheckpointStage::moving;
             } else {
-                if (attempts_>=plan_.attempts || (plan_.nudge.empty() && plan_.nudge_path.empty())) { fail(CheckpointFailure::missing,"Checkpoint missing after movement"); return; }
+                if (attempts_>=plan_.attempts || (plan_.nudge.empty() && plan_.nudge_path.empty())) {
+                    fail(CheckpointFailure::missing,unconfirmed_checkpoint(plan_)); return;
+                }
                 ++attempts_; nudging_=true; index_=0; distance_.reset(); stage_=CheckpointStage::moving;
             }
         }

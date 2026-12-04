@@ -49,8 +49,8 @@ Observation<DialogButtons> read_confirmation(const Frame& frame,std::uint64_t ge
         // panel by its paired button layout, not a minimum screen percentage.
         if (panel.width>w*.7 || panel.height>h*.5
             || panel.width<panel.height*1.5 || panel.width>panel.height*5
-            || std::abs(panel.x+panel.width/2.-w/2.)>w*.12) continue;
-        if (!found) result.knowledge=Knowledge::unknown;
+            || std::abs(panel.x+panel.width/2.-w/2.)>w*.12
+            || std::abs(panel.y+panel.height/2.-h/2.)>h*.12) continue;
         auto buttons=[&](const cv::Mat& mask) {
             auto candidates=boxes(mask(panel));
             std::erase_if(candidates,[&](const auto& box) {
@@ -61,6 +61,9 @@ Observation<DialogButtons> read_confirmation(const Frame& frame,std::uint64_t ge
             return candidates;
         };
         const auto yes=buttons(green),no=buttons(red);
+        // Blue HUD and world elements alone are not evidence of an open dialog.
+        // Keep partially visible choices uncertain while the game is readable.
+        if (!found && (!yes.empty() || !no.empty())) result.knowledge=Knowledge::unknown;
         if (yes.size()!=1 || no.size()!=1) continue;
         const auto& a=yes.front(); const auto& b=no.front();
         if (a.x+a.width>=panel.width*.5 || b.x<=panel.width*.5
