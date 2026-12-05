@@ -102,13 +102,19 @@ export function readState(content) {
 function assetPlatform(name) {
   if (/\.(exe|msi)$/i.test(name) || (/windows/i.test(name) && /\.zip$/i.test(name))) return 'Windows';
   if (/\.(app|dmg|pkg)$/i.test(name) || (/macos/i.test(name) && /\.zip$/i.test(name))) return 'Mac';
+  if (/\.(flatpak|appimage|deb|rpm)$/i.test(name)) return 'Linux';
   return null;
 }
 
 function excludedAssets(state, assets) {
-  // Preserve the raw ledger and remember exclusions even after an asset is removed.
-  return new Set([...(state.excludedAssets ?? []),
-    ...assets.filter(asset => !assetPlatform(asset.name)).map(asset => String(asset.id))]);
+  // Reclassify current assets and retain exclusions for removed assets.
+  const excluded = new Set(state.excludedAssets);
+  for (const asset of assets) {
+    const id = String(asset.id);
+    if (assetPlatform(asset.name)) excluded.delete(id);
+    else excluded.add(id);
+  }
+  return excluded;
 }
 
 function appTotal(state, excluded) {
@@ -134,7 +140,7 @@ export function notification(repository, state, assets, previous = null) {
   const added = previous ? total - appTotal(previous, excluded) : 0;
   const updates = [...releases].reverse().filter(([, release]) => release.added > 0).map(([tag, release]) =>
     `**${tag.slice(0, 100)} — +${format(release.added)}** (${format(release.total)} total)\n`
-      + ['Windows', 'Mac'].filter(platform => release.platforms.has(platform))
+      + ['Windows', 'Mac', 'Linux'].filter(platform => release.platforms.has(platform))
         .map(platform => `${platform} +${format(release.platforms.get(platform))}`).join(' / '));
   const lines = [];
   for (const line of updates) {
@@ -216,7 +222,7 @@ export async function runCounter({ repository, github, discord, initialize = fal
   const state = readState(stored.content);
   const next = { ...state, assets: { ...state.assets } };
   const excluded = excludedAssets(state, assets);
-  if (excluded.size) next.excludedAssets = [...excluded];
+  if (excluded.size || state.excludedAssets) next.excludedAssets = [...excluded];
   for (const asset of assets) {
     // Retain removed assets and ignore temporary downward API corrections.
     // New asset IDs start at zero, so new releases are included automatically.
@@ -225,8 +231,8 @@ export async function runCounter({ repository, github, discord, initialize = fal
     next.assets[asset.id] = count;
   }
   const total = appTotal(next, excluded);
-  // Apply newly learned exclusions to both sides, so migration cannot replay
-  // old downloads or count checksum growth as app downloads.
+  // Use the same asset classification for both snapshots so existing counts
+  // enter the total without being announced as new downloads.
   const added = total - appTotal(state, excluded);
   const sent = added > 0 ? 1 : 0;
   if (added) await discord(notification(repository, next, assets, state));
