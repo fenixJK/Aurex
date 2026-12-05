@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const stateBranch = 'main';
+const stateBranch = 'download-counter-state';
 const stateFile = 'downloads.json';
 const avatar = 'https://raw.githubusercontent.com/fenixJK/Aurex/main/assets/aurex.png';
 
