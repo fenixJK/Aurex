@@ -66,10 +66,12 @@ struct Report {
     QMap<QString,QList<CounterResult>> counts;
     qint64 window_age_ms{};
     ReportAppearance appearance;
+    GatherTotals gathering;
 };
 QImage report_icon(const QString& key);
 QString redact(QString text);
 QString duration(qint64 milliseconds);
+QString gather_run_summary(const GatherTotals& totals);
 QString amount(double value);
 QList<CounterResult> summarize(const Report& report,const Section& section);
 QImage load_report_background(const QString& path);

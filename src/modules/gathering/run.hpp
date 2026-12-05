@@ -66,6 +66,7 @@ struct Report {
     std::size_t completed_cycles{},target_cycles{};
     std::optional<Time> converted_at;
     std::size_t recoveries{};
+    GatherTotals gather_totals;
 };
 class Gathering;
 class Results {

@@ -1,0 +1,111 @@
+app-id: app.renova.desktop
+runtime: org.kde.Platform
+runtime-version: '6.10'
+sdk: org.kde.Sdk
+command: Aurex
+build-options:
+  cflags: -g0
+  cxxflags: -g0
+  no-debuginfo: true
+finish-args:
+  - --socket=x11
+  - --share=ipc
+  - --share=network
+  - --env=QT_QPA_PLATFORM=xcb
+  - --env=TESSDATA_PREFIX=/app/share/tessdata
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - '*.a'
+modules:
+  - name: opencv
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DBUILD_LIST=core,imgproc
+      - -DBUILD_TESTS=OFF
+      - -DBUILD_PERF_TESTS=OFF
+      - -DBUILD_EXAMPLES=OFF
+      - -DBUILD_opencv_apps=OFF
+      - -DBUILD_opencv_python3=OFF
+      - -DWITH_OPENCL=OFF
+      - -DWITH_IPP=OFF
+      - -DWITH_ITT=OFF
+      - -DWITH_KLEIDICV=OFF
+    sources:
+      - type: archive
+        url: https://github.com/opencv/opencv/archive/refs/tags/4.13.0.tar.gz
+        sha256: 1d40ca017ea51c533cf9fd5cbde5b5fe7ae248291ddf2af99d4c17cf8e13017d
+  - name: leptonica
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DBUILD_SHARED_LIBS=ON
+      - -DBUILD_PROG=OFF
+    sources:
+      - type: archive
+        url: https://github.com/DanBloomberg/leptonica/releases/download/1.87.0/leptonica-1.87.0.tar.gz
+        sha256: c73363397f96eb1295602bf44d708a994ad42046c791bf03ea0505d829bdb6a7
+  - name: tesseract
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DBUILD_SHARED_LIBS=ON
+      - -DBUILD_TRAINING_TOOLS=OFF
+      - -DBUILD_TESTS=OFF
+      - -DOPENMP_BUILD=OFF
+      - -DDISABLE_ARCHIVE=ON
+      - -DDISABLE_CURL=ON
+    post-install:
+      - install -Dm644 /run/build/tesseract/eng.traineddata /app/share/tessdata/eng.traineddata
+    sources:
+      - type: archive
+        url: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.2.tar.gz
+        sha256: 6235ea0dae45ea137f59c09320406f5888383741924d98855bd2ce0d16b54f21
+      - type: file
+        url: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata
+        sha256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+  - name: ffmpeg
+    config-opts:
+      - --disable-everything
+      - --disable-autodetect
+      - --disable-doc
+      - --disable-ffplay
+      - --disable-ffprobe
+      - --disable-network
+      - --disable-x86asm
+      - --enable-decoder=rawvideo
+      - --enable-demuxer=rawvideo
+      - --enable-encoder=mpeg4
+      - --enable-muxer=mp4
+      - --enable-protocol=file,pipe
+      - --enable-filter=buffer,buffersink,format,scale
+    sources:
+      - type: archive
+        url: https://ffmpeg.org/releases/ffmpeg-7.1.5.tar.xz
+        sha256: de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f
+  - name: aurex
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DHIVE_RELEASE_LTO=OFF
+      - -DFETCHCONTENT_SOURCE_DIR_LUA=/run/build/aurex/vendor/lua
+      - -DFETCHCONTENT_SOURCE_DIR_MINIUPNP=/run/build/aurex/vendor/miniupnp
+      - -DFETCHCONTENT_SOURCE_DIR_NATPMP=/run/build/aurex/vendor/natpmp
+    sources:
+      - type: dir
+        path: ../..
+      - type: archive
+        dest: vendor/lua
+        url: https://www.lua.org/ftp/lua-5.4.9.tar.gz
+        sha256: 2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6
+      - type: archive
+        dest: vendor/miniupnp
+        url: https://github.com/miniupnp/miniupnp/archive/bf4215a7574f88aa55859db9db00e3ae58cf42d6.tar.gz
+        sha256: 213a37a83f1b77a3c4f90b4dad70a5d2460d1b1042d3b0b4aef20234ae809add
+      - type: archive
+        dest: vendor/natpmp
+        url: https://github.com/miniupnp/libnatpmp/archive/134fc89e2781e154e40042641f4d8bcbe42579f1.tar.gz
+        sha256: be1864ed4e54a122590fd2de3824b085386b6e4aa9a91738c277c280ab8bf188

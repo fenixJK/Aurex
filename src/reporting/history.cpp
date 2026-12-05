@@ -138,7 +138,14 @@ Report History::report(Snapshot snapshot,qint64 session_ms,qint64 window_ms,qint
     series(result.snapshot.gauges,result.nectar); series(result.snapshot.buffs,result.buffs);
     for (auto it=counters_.cbegin();it!=counters_.cend();++it) {
         std::uint64_t period=0; for (const auto& delta:it->deltas) if (delta.at>start && delta.at<=end) period+=delta.value;
-        result.counts[it.key().section(QChar(0x1f),0,0)].append({QString::fromStdString(it->last.label),period,it->session,QString::fromStdString(it->last.summary)});
+        switch (it->last.kind) {
+        case CounterKind::count:
+            result.counts[it.key().section(QChar(0x1f),0,0)].append({QString::fromStdString(it->last.label),period,it->session,QString::fromStdString(it->last.summary)});
+            break;
+        case CounterKind::gather_duration: result.gathering.milliseconds+=period; break;
+        case CounterKind::gather_bag_limit: result.gathering.bag_limits+=period; break;
+        case CounterKind::gather_time_limit: result.gathering.time_limits+=period; break;
+        }
     }
     result.honey.current=result.snapshot.honey;
     result.honey.current_age_ms=std::max(qint64(0),result.snapshot.honey_age_ms);

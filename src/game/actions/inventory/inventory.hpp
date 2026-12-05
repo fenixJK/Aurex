@@ -11,6 +11,7 @@ struct InventoryDragPlan {
     unsigned max_scrolls{40};
     bool inspect_only{},current_page_only{},allow_absent{},start_at_bottom{};
     bool require_quantity{};
+    bool require_image{};
 };
 void validate(const InventoryDragPlan& plan);
 enum class InventoryStage { idle, searching, opening, scrolling, aiming, dragging, completed, failed, stopped };

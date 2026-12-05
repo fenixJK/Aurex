@@ -36,6 +36,10 @@ Updates::Updates(QWidget* window,std::function<bool()> busy,QNetworkAccessManage
     update_=new QPushButton("Update",window); update_->setFlat(true); update_->hide();
     version_->setStyleSheet("padding:3px 2px; font-size:12px;");
     update_->setStyleSheet("padding:3px 4px; font-size:12px;");
+#ifdef Q_OS_LINUX
+    version_->setToolTip("Update Aurex through its Linux package");
+    return;
+#endif
     connect(version_,&QToolButton::clicked,this,[this] { if (release_) offer(); else check(true); });
     connect(update_,&QPushButton::clicked,this,[this] { offer(); });
     // Screenshots and UI reviews must not contact GitHub or open an update notice.
@@ -47,6 +51,10 @@ QWidget* Updates::version_row() {
     layout->addWidget(version_); layout->addWidget(update_); layout->addStretch(); return row;
 }
 void Updates::install_remotely(std::function<void()> stop,Completion completion) {
+#ifdef Q_OS_LINUX
+    completion("Update Aurex through its Linux package.",{});
+    return;
+#endif
     if (reply_ || installing()) { completion("An update check or installation is already in progress. Try again shortly.",{}); return; }
     remote_stop_=std::move(stop); remote_result_=std::move(completion);
     check(false);

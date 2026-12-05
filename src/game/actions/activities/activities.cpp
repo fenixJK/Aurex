@@ -293,10 +293,12 @@ bool Runner::activity(const ObservationContext& c,const game::State& s) {
             *item->result={}; workflows::InventoryDragPlan plan{item->names,{}}; plan.inspect_only=true; plan.current_page_only=item->current_page_only;
             plan.start_at_bottom=item->start_at_bottom;
             plan.require_quantity=item->quantity;
+            plan.require_image=item->image;
             if (plan.current_page_only) plan.timeout=Time(5000);
             inventory_.emplace(std::move(plan)); inventory_->start(c);
         }
         if (item->quantity) item->source->request_quantities(c,item->names);
+        if (item->image) item->source->request_image(c,item->names.front());
         inventory_->update(c,s,item->source->read(c,s),tasks_,scope_); progress_.message=inventory_->reason();
         if (inventory_->stage()==workflows::InventoryStage::completed) { *item->result=inventory_->match(); complete_step(c,s); }
         else if (inventory_->stage()==workflows::InventoryStage::failed || inventory_->stage()==workflows::InventoryStage::stopped)

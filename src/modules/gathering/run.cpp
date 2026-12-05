@@ -398,6 +398,15 @@ public:
             const auto reason=yielding_ && !yield_reason_.empty()?yield_reason_:end.message;
             gather_end_=plan_.fields[selected_].preference.field+" · "+elapsed+" · "+reason;
             if (end.backpack_percent) gather_end_+=" · Bag "+std::to_string(static_cast<int>(std::round(*end.backpack_percent)))+"%";
+            const bool bag_limit=end.message=="Backpack limit reached";
+            const bool time_limit=end.message=="Time limit reached" || end.message=="Pattern duration reached" || end.message=="Run time reached";
+            if ((bag_limit || time_limit) && end.state==automation::State::completed && end.elapsed>Time{}) {
+                std::lock_guard lock(results_->mutex_);
+                auto& totals=results_->report_.gather_totals;
+                totals.milliseconds+=static_cast<std::uint64_t>(end.elapsed.count());
+                totals.bag_limits+=bag_limit;
+                totals.time_limits+=time_limit;
+            }
         }
         if (stage_==Stage::converted) {
             consecutive_recoveries_=0;

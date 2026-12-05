@@ -1,5 +1,6 @@
 #include "hive_setup.hpp"
 #include "game/actions/field/shift_lock.hpp"
+#include <utility>
 
 namespace hive::automation {
 std::optional<HiveSetupSnapshot> HiveSetupResult::read() const { std::lock_guard lock(mutex_); return value_; }

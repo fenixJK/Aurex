@@ -34,6 +34,7 @@
 #include "modules/accounts/page.hpp"
 #include "remote_modules.hpp"
 #include "remote_clip.hpp"
+#include "remote_inventory.hpp"
 #include "report_images.hpp"
 #include <QTabWidget>
 #include "extensions_ui.hpp"
@@ -149,6 +150,7 @@ class Window final : public QMainWindow {
     unsigned focus_attempts_{};
     bool resuming_{}, resume_requested_{};
     std::optional<hive::automation::Launch> pending_feature_;
+    std::optional<hive::app::RemoteInventory> inventory_lookup_;
     std::unique_ptr<hive::extensions::RoutineRun> routine_;
     QString last_status_,last_outcome_,last_failure_;
     QString last_action_failure_;
@@ -186,6 +188,11 @@ class Window final : public QMainWindow {
     }
     void start_failed(const QString& reason) {
         start_timer_.stop(); initial_join_.reset(); routine_.reset(); pending_feature_.reset();
+        if (inventory_lookup_) {
+            finish_inventory_lookup(reason);
+            log(reason);
+            return;
+        }
         launch_error_=reason; log(launch_error_,true);
     }
     void prepare_start() {
@@ -218,7 +225,23 @@ class Window final : public QMainWindow {
     QString stop_run() {
         if (clips_) clips_->cancel();
         if (remote_) remote_->cancel_commands();
-        start_timer_.stop(); initial_join_.reset(); routine_.reset(); pending_feature_.reset(); launch_error_.clear(); session_.stop(); return "Stopped.";
+        start_timer_.stop(); initial_join_.reset(); routine_.reset(); pending_feature_.reset(); launch_error_.clear(); session_.stop();
+        finish_inventory_lookup("Inventory lookup stopped.");
+        return "Stopped.";
+    }
+    void launch_feature(hive::automation::Launch launch) {
+        const auto state=session_.status().state;
+        if (start_timer_.isActive() || state==hive::RunState::running || state==hive::RunState::paused)
+            throw std::runtime_error("Stop the current session before starting another operation");
+        prepare_start();
+        if (launch.module_id==hive::app::remote_inventory_id && !selected())
+            throw std::runtime_error("Open Roblox before looking up an inventory item");
+        launch_error_.clear(); routine_.reset(); pending_feature_=std::move(launch);
+        resuming_=false; countdown_=3; start_timer_.start(1000);
+        log("Starting in 3 seconds.");
+    }
+    void finish_inventory_lookup(QString reason) {
+        if (auto lookup=std::exchange(inventory_lookup_,std::nullopt)) lookup->finish(std::move(reason));
     }
     QString pause_run() {
         if (start_timer_.isActive()) return "Still starting. Use Stop to cancel.";
@@ -315,6 +338,17 @@ class Window final : public QMainWindow {
                 if (reply.image.isNull()) reply.description="No Roblox screenshot available. Check that Roblox is open and screen capture is allowed.";
                 return reply;
             },{{"view","Screenshot area",RemoteOptionType::text,false,{"game","counters"},1,32}}},
+            {"inventory","Find an item and show its inventory row while the macro is stopped",true,[this](const RemoteArguments& args) {
+                RemoteReply reply{"Inventory"};
+                reply.asynchronous=[this,name=args["item"].toString()](auto complete) {
+                    if (inventory_lookup_) { complete({"Inventory","An inventory lookup is already running."}); return; }
+                    hive::app::RemoteInventory lookup(name,std::move(complete));
+                    launch_feature(lookup.launch(native_modules_.planters.inventory));
+                    inventory_lookup_.emplace(std::move(lookup));
+                };
+                return reply;
+            },{{"item","Inventory item name",RemoteOptionType::text,true,{},1,80,true}},
+                [](const QString&,const RemoteArguments& args) { return hive::app::inventory_choices(args["item"].toString()); }},
             {"log","Show recent macro activity",false,[this](const RemoteArguments& args) {
                 const auto recent=status_page_->recent_log(args["lines"].toInt(20));
                 return RemoteReply{"Recent activity",recent.isEmpty()?QString("No activity yet."):recent};
@@ -656,16 +690,6 @@ public:
         if (const auto base=player_speed->base_speed()) movement_speed_=hive::game::movement_speed_source(movement_buffs,*base);
         session_.configure_speed(movement_speed_);
         if (native_modules_.navigation.routes) session_.configure_navigation(native_modules_.navigation);
-        auto launch_feature=[this](hive::automation::Launch launch) {
-            const auto state=session_.status().state;
-            if (start_timer_.isActive() || state==hive::RunState::running || state==hive::RunState::paused)
-                throw std::runtime_error("Stop the current session before starting another operation");
-            prepare_start();
-            launch_error_.clear();
-            routine_.reset(); pending_feature_=std::move(launch);
-            resuming_=false; countdown_=3; start_timer_.start(1000);
-            log("Starting in 3 seconds.");
-        };
         const auto modules_row=navigation->count();
         extensions_=std::make_unique<hive::ExtensionsUi>(navigation,pages,bundled,data+"/extensions",data+"/extension-settings.json",[this] {
             const auto state=session_.status().state;
@@ -682,7 +706,7 @@ public:
         },[this](const std::string& id,QWidget* parent)->QWidget* {
             if (id!="hive.native-planters") return nullptr;
             return hive::features::planters::planter_timers(native_modules_.planters.account,parent);
-        },launch_feature,[this](const std::string& prompt) -> std::optional<hive::WindowPoint> {
+        },[this](hive::automation::Launch launch) { launch_feature(std::move(launch)); },[this](const std::string& prompt) -> std::optional<hive::WindowPoint> {
             refresh();
             if (!selected()) throw std::runtime_error("Open Roblox with the target visible first");
             if (!desktop_->permissions().capture) throw std::runtime_error("Screen capture permission is required");
@@ -788,7 +812,13 @@ public:
         });
         clips_=std::make_unique<hive::app::ClipRecorder>([this] { return session_.latest_frame(); });
         remote_=std::make_unique<hive::reporting::DiscordRemote>(remote_commands());
-        remote_->on_cancel_work=[this] { clips_->cancel(); };
+        remote_->on_cancel_work=[this] {
+            clips_->cancel();
+            if (inventory_lookup_) {
+                inventory_lookup_.reset(); start_timer_.stop(); pending_feature_.reset();
+                session_.stop("Inventory lookup cancelled");
+            }
+        };
         extensions_->remote_activity=[this](const QString& message) { log(message); discord_->activity(message); };
         remote_->retire_commands({"actions","action","set","enable","disable","order","modules","module","focus","buffs",
             "royal-jelly","ssa","blender-restart","shrine-restart","planter-check","planter-timers","gather","collect"});
@@ -812,6 +842,7 @@ public:
                         return;
                     }
                     if (!selected()) {
+                        if (inventory_lookup_) throw std::runtime_error("Roblox closed before the inventory lookup");
                         initial_join_.emplace(session_.connect_client(hive::monotonic_now()));
                         status_page_->event({"Joining Bee Swarm",{}});
                     }
@@ -843,6 +874,9 @@ public:
         auto timer=new QTimer(this); timer->setInterval(150);
         connect(timer,&QTimer::timeout,this,[this,data,stop,start_macro,preview,now_title,status_setup,setup_step,player_speed,equipment,existing_hive,reconnect_hours,reconnect_minute] {
             const auto snapshot=session_.snapshot();
+            const bool lookup_session=snapshot.feature && snapshot.feature->module_id==hive::app::remote_inventory_id;
+            if (inventory_lookup_ && lookup_session && !start_timer_.isActive() && snapshot.feature->state!=hive::automation::State::running)
+                finish_inventory_lookup(q(snapshot.feature->message));
             follow_window(snapshot);
             hive::extensions::SessionView view{snapshot.status,snapshot.now,snapshot.generation,snapshot.feature,snapshot.pause_requests,{},snapshot.session_id,snapshot.server,snapshot.reconnecting,snapshot.restoring_window};
             bool routine_failed=false;
@@ -873,14 +907,15 @@ public:
             case hive::WorkActivity::fighting: activity="Fighting"; break;
             case hive::WorkActivity::other: break;
             }
-            if (discord_->settings().enabled || remote_->settings().enabled) report_observations_.request(snapshot,discord_->settings().buff_ids);
+            if (!lookup_session && (discord_->settings().enabled || remote_->settings().enabled))
+                report_observations_.request(snapshot,discord_->settings().buff_ids);
             const auto current_activity=view.feature?q(view.feature->activity_label):QString{};
             const auto reason=status.state!=hive::RunState::running && !status.reason.empty()?q(status.reason):
                 view.feature && view.feature->state==hive::automation::State::failed?q(view.feature->message):q(status.reason);
             const auto failure=current_activity.isEmpty()?reason:current_activity+"\n"+reason;
             const auto state_key=QString::number(static_cast<int>(status.state));
             const bool state_changed=state_key!=last_status_;
-            if (state_changed && status.state==hive::RunState::running) {
+            if (state_changed && status.state==hive::RunState::running && !lookup_session) {
                 log("Macro started"); discord_->activity("Macro started");
             }
             // Runtime milestones happened before the terminal snapshot. Drain
@@ -910,18 +945,18 @@ public:
             // Publish the activity before starting its live counter message.
             if (status.state==hive::RunState::running && view.feature && view.feature->state==hive::automation::State::running) {
                 last_outcome_.clear();
-                status_page_->activity(view.feature->status);
+                if (!lookup_session) status_page_->activity(view.feature->status);
             }
             discord_->set_history_requested(remote_ && remote_->settings().enabled);
-            discord_->update(status.state,view.session_id,failure,activity,view.feature?q(view.feature->field):QString{});
-            if (routine_failed || (status.state!=hive::RunState::running && view.feature && view.feature->state==hive::automation::State::failed && !hive::automation::can_handoff(*view.feature))) {
+            if (!lookup_session) discord_->update(status.state,view.session_id,failure,activity,view.feature?q(view.feature->field):QString{});
+            if (routine_failed || (!lookup_session && status.state!=hive::RunState::running && view.feature && view.feature->state==hive::automation::State::failed && !hive::automation::can_handoff(*view.feature))) {
                 if (failure!=last_failure_) { discord_->error(failure); last_failure_=failure; last_action_failure_=failure; }
             } else last_failure_.clear();
             if (state_changed) {
                 if (status.state!=hive::RunState::running && status.state!=hive::RunState::idle) {
                     const auto message=state_name(status.state)+(current_activity.isEmpty()?QString{}:" · "+current_activity)+(reason.isEmpty()?QString{}:" — "+reason);
                     log(message);
-                    if (last_failure_.isEmpty() && status.state!=hive::RunState::faulted) discord_->activity(message);
+                    if (!lookup_session && last_failure_.isEmpty() && status.state!=hive::RunState::faulted) discord_->activity(message);
                 }
                 last_status_=state_key;
                 if (status.state!=hive::RunState::running) { status_page_->clear_activity(); seen_observation_errors_.clear(); }
@@ -1004,6 +1039,9 @@ public:
 }
 int main(int argc,char** argv) {
     if (argc==3 && std::strcmp(argv[1],"--apply-update")==0) {
+#ifdef Q_OS_LINUX
+        return 1;
+#endif
         QCoreApplication helper(argc,argv);
         return hive::app::updates::apply_update(helper.arguments().at(2));
     }

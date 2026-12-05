@@ -169,8 +169,15 @@ public:
         const auto layout=layout_->read(input);
         previous_=layout;
         auto result=std::make_shared<InventoryDetection>(); result->view=read_inventory(input,layout);
-        if (requests_ && result->view.knowledge==Knowledge::present)
-            refine_quantities(input,layout.value,result->view.value,requests_->quantities({input.frame.window,input.generation,input.frame.captured}));
+        if (requests_ && result->view.knowledge==Knowledge::present) {
+            const ObservationContext context{input.frame.window,input.generation,input.frame.captured};
+            auto& view=result->view.value;
+            refine_quantities(input,layout.value,view,requests_->quantities(context));
+            if (const auto name=requests_->image(context);!name.empty()) {
+                const auto item=std::find_if(view.items.begin(),view.items.end(),[&](const auto& row) { return inventory_name(row.name)==name; });
+                if (item!=view.items.end()) item->image=std::make_shared<Frame>(input.frame.crop(item->bounds));
+            }
+        }
         if (input.cancelled && input.cancelled()) return {};
         return result;
     }
@@ -183,6 +190,9 @@ public:
     Source(std::shared_ptr<const DetectionSource> source,std::shared_ptr<InventoryRequests> requests,std::shared_ptr<ItemStock> stock):stock_(std::move(stock)),source_(std::move(source)),requests_(std::move(requests)) {}
     void request_quantities(const ObservationContext& c,std::span<const std::string> names) const override {
         if (requests_) requests_->quantities(c,names);
+    }
+    void request_image(const ObservationContext& c,const std::string& name) const override {
+        if (requests_) requests_->image(c,name);
     }
     Observation<InventoryView> read(const ObservationContext& c,const State&) const override {
         // Reading the channel also requests its next frame. Let the layout reader
@@ -283,6 +293,17 @@ std::vector<std::string> InventoryRequests::quantities(const ObservationContext&
     if (c.generation!=context_.generation || c.window.id!=context_.window.id || c.window.process!=context_.window.process
         || c.window.bounds!=context_.window.bounds || std::chrono::abs(c.now-context_.now)>Time(2000)) return {};
     return names_;
+}
+void InventoryRequests::image(const ObservationContext& c,const std::string& name) {
+    const auto item=inventory_name(name);
+    if (item.empty()) throw std::invalid_argument("Choose a readable inventory item name");
+    std::lock_guard lock(mutex_);
+    if (image_.has_value(c,Time(1500)) && image_.value==item) return;
+    image_={Knowledge::present,item,c.now,c.window,c.generation};
+}
+std::string InventoryRequests::image(const ObservationContext& c) const {
+    std::lock_guard lock(mutex_);
+    return image_.has_value(c,Time(2000))?image_.value:std::string{};
 }
 std::shared_ptr<const Detector> inventory_detector(std::shared_ptr<const InventoryLayoutSource> layout,std::shared_ptr<InventoryRequests> requests) {
     if (!layout) throw std::invalid_argument("Inventory detection needs an observed layout"); return std::make_shared<Reader>(std::move(layout),std::move(requests));

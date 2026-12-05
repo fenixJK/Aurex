@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.renova.desktop</id>
+  <name>Aurex</name>
+  <summary>Bee Swarm Simulator macro for Sober on X11</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <launchable type="desktop-id">app.renova.desktop.desktop</launchable>
+  <description>
+    <p>Aurex automates gathering, planter management, and other Bee Swarm Simulator activities. This Linux build uses Sober in an X11 desktop session.</p>
+  </description>
+</component>

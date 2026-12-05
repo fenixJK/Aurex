@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Aurex
+Comment=Bee Swarm Simulator macro for Sober
+Exec=Aurex
+Icon=app.renova.desktop
+Terminal=false
+Categories=Game;Utility;

@@ -103,6 +103,7 @@ struct InspectInventoryItem {
     bool current_page_only{};
     bool start_at_bottom{};
     bool quantity{};
+    bool image{};
 };
 struct Navigate { std::string destination; std::optional<InspectInventoryItem> inventory_search; std::function<bool()> until; };
 class Program;

@@ -1,5 +1,6 @@
 #include "games.hpp"
 #include "card_memory.hpp"
+#include <utility>
 
 namespace hive::features::collection {
 namespace {

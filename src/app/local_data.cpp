@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <stdexcept>
 
 namespace hive::app {
@@ -61,7 +62,11 @@ void prepare_local_data(const QString& directory) {
     check_local_data(directory);
 }
 QString prepare_local_data() {
+#ifdef Q_OS_LINUX
+    const auto directory=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+#else
     const auto directory=portable_data_path(QCoreApplication::applicationDirPath());
+#endif
     prepare_local_data(directory);
     return directory;
 }

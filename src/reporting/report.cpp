@@ -90,6 +90,12 @@ QString duration(qint64 milliseconds) {
     if (minutes<60) return seconds%60?QString("%1m %2s").arg(minutes).arg(seconds%60):QString("%1m").arg(minutes);
     return minutes%60?QString("%1h %2m").arg(minutes/60).arg(minutes%60):QString("%1h").arg(minutes/60);
 }
+QString gather_run_summary(const GatherTotals& totals) {
+    const auto runs=totals.bag_limits+totals.time_limits;
+    if (!runs) return {};
+    return QString("%1 · %2 reached bag limit · %3 reached time limit")
+        .arg(duration(totals.milliseconds/runs)).arg(totals.bag_limits).arg(totals.time_limits);
+}
 QString amount(double value) {
     if (!std::isfinite(value)) return "—";
     static const QStringList suffixes{"","K","M","B","T","Qa"};
@@ -346,7 +352,9 @@ QImage render_report(const Report& report,const QImage* cached_background) {
             buffs.append(&trace);
     const auto& style=report.appearance; auto colors=palette(style.theme);
     const bool nectar_visible=style.nectar && !report.nectar.empty();
-    const int summary_height=std::max(132,style.activity?48+14*int(report.activities.size()):0);
+    const auto gather_summary=gather_run_summary(report.gathering);
+    const int summary_body=std::max(132,style.activity?48+14*int(report.activities.size()):0);
+    const int summary_height=summary_body+(gather_summary.isEmpty()?0:27);
     const int chart_y=50+summary_height+12,buffs_y=chart_y+144;
     const auto rows=buff_rows(buffs,buffs_y+20,style.chart_height);
     const double plot_left=std::any_of(buffs.begin(),buffs.end(),[](const auto* trace) { return trace->current.icon.isNull(); })?144:92;
@@ -443,16 +451,21 @@ QImage render_report(const Report& report,const QImage* cached_background) {
     {
         p.setPen(colors.divider);
         const double divider=style.activity?324:496;
-        p.drawLine(QPointF(divider,66),QPointF(divider,50+summary_height-16));
+        p.drawLine(QPointF(divider,66),QPointF(divider,50+summary_body-16));
         if(style.activity)
-            p.drawLine(QPointF(634,66),QPointF(634,50+summary_height-16));
-        if(style.activity) activity_pie(p,{342,62,276,double(summary_height-24)},report,colors);
-        const QRectF readings=style.activity?QRectF(646,57,314,summary_height-14):QRectF(516,57,440,summary_height-14);
+            p.drawLine(QPointF(634,66),QPointF(634,50+summary_body-16));
+        if(style.activity) activity_pie(p,{342,62,276,double(summary_body-24)},report,colors);
+        const QRectF readings=style.activity?QRectF(646,57,314,summary_body-14):QRectF(516,57,440,summary_body-14);
         if(nectar_visible) {
             nectar_summary(p,readings,report.nectar,colors);
             p.setPen(colors.divider);p.drawLine(QPointF(readings.left(),readings.top()+62),QPointF(readings.right(),readings.top()+62));
         }
         current_buffs(p,{readings.left(),nectar_visible?readings.top()+68:readings.center().y()-23,readings.width(),45},report,colors);
+    }
+    if (!gather_summary.isEmpty()) {
+        const double y=50+summary_body;
+        p.setPen(colors.divider); p.drawLine(QPointF(margin+18,y),QPointF(margin+content-18,y));
+        text(p,{margin+18,y+3,content-36,21},"Avg. gather time · "+gather_summary,13,colors.foreground);
     }
     card(p,{margin,double(chart_y),content,double(buffs_y+buff_height-chart_y)},colors);
     for (int i=0;i<2;++i) {

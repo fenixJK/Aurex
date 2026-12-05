@@ -39,3 +39,30 @@ the two-pass Pine route, wall offsets, diagonal moves and camera turns, with the
 original digital-token stops disabled. Use 100% scale and 1 repetition for the
 original geometry. Its recommended field settings are listed in `Kettle.lua`;
 selecting a pattern does not overwrite your field settings.
+
+## Dully Setup v3
+
+These patterns by Dully176 are bundled under the names used by the setup's field
+settings. The table shows the intended assignments.
+
+| Setup | Pine Tree | Blue Flower | Bamboo |
+| --- | --- | --- | --- |
+| Main | `Kettle` | `DullyBFFv4` | `DullyBambv4` |
+| Tad Alt 1 | `Straw` | `bffalt1-ver2` | `bambalt1-v2` |
+| Tad Alt 2 | `Alt2` | `bffalt2` | `BambooSkirt` |
+
+The new ports keep the authored sweep counts, wall alignment moves and pauses.
+`Straw` uses the repetition setting. `BambooSkirt` uses scale and direction
+inversion. The other new patterns use fixed distances and loop counts.
+
+Use the field's **Paste** control with the JSON line for that
+field. Aurex's gather timer accepts up to 120 minutes. Change `UntilMins` from
+9999 to your preferred value within that limit before importing an alt's
+settings. The setup sheet lists Center for Kettle, while the original Kettle
+file specifies Upper Left at distance 7. The routes put the character in different
+starting positions, so test the setup with the route you actually use.
+
+The ZIP's travel and walk-back paths are separate from the gathering patterns.
+Dully describes the main paths as optional and the alt arrival paths as required.
+The alt setups need matching landing spots and camera pitch before gathering.
+Aurex uses its standard travel routes with these patterns.

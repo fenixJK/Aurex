@@ -1,5 +1,6 @@
 #include "session.hpp"
 #include <algorithm>
+#include <utility>
 namespace hive {
 namespace {
 class FeatureTasks final : public TaskPort {

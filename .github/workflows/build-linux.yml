@@ -1,0 +1,32 @@
+name: Build Linux preview
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  flatpak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder dbus xvfb xauth
+      - name: Build and smoke-test the X11 package
+        run: |
+          dbus-run-session -- bash -e <<'EOF_BUILD'
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          bash packaging/linux/build-flatpak.sh
+          flatpak install --user --noninteractive --bundle dist/Aurex-*-Linux-x64.flatpak
+          XDG_SESSION_TYPE=x11 timeout 30s xvfb-run -a -s '-screen 0 1280x720x24' \
+            flatpak run app.renova.desktop --screenshot /tmp/aurex-linux-smoke.png
+          EOF_BUILD
+      - name: Save the tested bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Aurex-Linux-x64
+          path: dist/Aurex-*-Linux-x64.flatpak
+          if-no-files-found: error

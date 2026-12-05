@@ -22,7 +22,13 @@ struct InventoryQuantity {
     std::optional<std::uint64_t> capacity;
     bool operator==(const InventoryQuantity&) const=default;
 };
-struct InventoryItem { std::string name; Rect bounds; Point grab; std::optional<InventoryQuantity> quantity; };
+struct InventoryItem {
+    std::string name;
+    Rect bounds;
+    Point grab;
+    std::optional<InventoryQuantity> quantity;
+    std::shared_ptr<const Frame> image;
+};
 struct InventoryView {
     bool open{},at_top{},at_bottom{},readable{};
     Rect viewport;
@@ -35,15 +41,19 @@ class InventoryRequests {
     mutable std::mutex mutex_;
     ObservationContext context_;
     std::vector<std::string> names_;
+    Observation<std::string> image_;
 public:
     void quantities(const ObservationContext&,std::span<const std::string> names);
     std::vector<std::string> quantities(const ObservationContext&) const;
+    void image(const ObservationContext&,const std::string& name);
+    std::string image(const ObservationContext&) const;
 };
 class InventorySource {
 public:
     virtual ~InventorySource()=default;
     virtual Observation<InventoryView> read(const ObservationContext&,const State&) const=0;
     virtual void request_quantities(const ObservationContext&,std::span<const std::string>) const {}
+    virtual void request_image(const ObservationContext&,const std::string&) const {}
 };
 std::string inventory_name(const std::string& text);
 void validate(const InventoryView& view);

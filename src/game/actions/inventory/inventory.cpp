@@ -5,7 +5,8 @@
 namespace hive::workflows {
 void validate(const InventoryDragPlan& plan) {
     if (plan.names.empty() || plan.names.size()>4 || (!plan.inspect_only && plan.target.empty()) || plan.target.size()>120 || plan.timeout<Time(1000) || plan.timeout>Time(120000)
-        || plan.drag<Time(50) || plan.drag>Time(250) || !plan.max_scrolls || plan.max_scrolls>100 || (plan.current_page_only && !plan.inspect_only)) throw std::invalid_argument("Invalid inventory drag plan");
+        || plan.drag<Time(50) || plan.drag>Time(250) || !plan.max_scrolls || plan.max_scrolls>100 || (plan.current_page_only && !plan.inspect_only)
+        || (plan.require_image && (!plan.inspect_only || plan.names.size()!=1))) throw std::invalid_argument("Invalid inventory drag plan");
     std::set<std::string> names;
     for (const auto& name : plan.names) if (game::inventory_name(name).empty() || !names.insert(game::inventory_name(name)).second)
         throw std::invalid_argument("Invalid or duplicate inventory item name");
@@ -123,6 +124,7 @@ void InventoryDrag::update(const ObservationContext& c,const game::State& state,
         if (selected) {
             if (plan_.inspect_only) {
                 if (plan_.require_quantity && !selected->quantity) { reason_="Reading "+selected->name+" quantity"; return; }
+                if (plan_.require_image && !selected->image) { reason_="Capturing "+selected->name; return; }
                 match_={Knowledge::present,{*selected,first_seen_},reading.captured,reading.window,reading.generation};
                 finish(InventoryStage::completed,"Inventory item inspected",tasks,scope); return;
             }

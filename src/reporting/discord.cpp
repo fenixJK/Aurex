@@ -80,6 +80,8 @@ QJsonObject report_payload(const Report& report) {
         QJsonObject{{"name","Session"},{"value",duration(elapsed_ms)+" · "+money(report.honey.session)+" honey"},{"inline",true}},
         QJsonObject{{"name",snapshot.state.isEmpty()?"Status":text(snapshot.state,80)},
             {"value",snapshot.activity.isEmpty()?"—":text(snapshot.activity,300)},{"inline",false}}};
+    if (const auto summary=gather_run_summary(report.gathering);!summary.isEmpty())
+        fields.append(QJsonObject{{"name","Average gather time"},{"value",summary},{"inline",false}});
     qsizetype remaining=6000-content["title"].toString().size()-content["description"].toString().size()-content["footer"].toObject()["text"].toString().size();
     for (const auto& field:fields) remaining-=field.toObject()["name"].toString().size()+field.toObject()["value"].toString().size();
     for (const auto& section:snapshot.sections.first(std::min(qsizetype(12),snapshot.sections.size()))) {

@@ -71,6 +71,8 @@ class GatheringModule final : public extensions::Module {
     std::vector<extensions::HotbarUse> hotbar_uses_;
     mutable bool routine_run_{};
     mutable std::size_t rotation_{};
+    mutable Counters counters_;
+    mutable std::uint64_t report_run_{};
 public:
     GatheringModule(const extensions::Manifest& manifest,Plan defaults,std::shared_ptr<const game::RouteNetwork> network,
         std::shared_ptr<const game::FieldPolicy> policy,std::shared_ptr<const Source> source,std::optional<PatternControls> controls,std::optional<SprinklerControls> sprinklers)
@@ -197,6 +199,7 @@ public:
             }
         }
         gathering::program(plan,network_,policy_,source_);
+        report_counters(); ++report_run_;
         plan_=std::move(plan); results_.reset(); detail_.clear(); routine_run_=false; rotation_=0; started_=true;
     }
     void update(const extensions::SessionView& view) override {
@@ -244,6 +247,13 @@ public:
         return std::vector<extensions::Metric>{{"Field",report.field.value_or("Not selected")},
             {"Cycles this visit",std::to_string(report.completed_cycles)}};
     }
+    std::vector<Counter> report_counters() const override {
+        const auto totals=results_?results_->read().gather_totals:GatherTotals{};
+        counters_.observe("gather-duration","Gather duration",totals.milliseconds,report_run_,{},CounterKind::gather_duration);
+        counters_.observe("gather-bag-limit","Bag limits",totals.bag_limits,report_run_,{},CounterKind::gather_bag_limit);
+        counters_.observe("gather-time-limit","Time limits",totals.time_limits,report_run_,{},CounterKind::gather_time_limit);
+        return counters_.values();
+    }
     void stop() noexcept override { results_.reset(); detail_.clear(); started_=false; }
     std::optional<extensions::RoutineParticipation> routine() const override { return extensions::RoutineParticipation{0,Time(1000),true}; }
     std::unique_ptr<automation::Program> routine_program() const override {
@@ -258,12 +268,14 @@ public:
         auto plan=plan_; plan.cycles=1;
         std::rotate(plan.fields.begin(),plan.fields.begin()+rotation_,plan.fields.end());
         auto next=run(std::move(plan),network_,policy_,source_);
+        report_counters(); ++report_run_;
         results_=std::move(next.results); detail_.clear(); routine_run_=true; return std::move(next.program);
     }
     bool executable() const noexcept override { return true; }
     std::unique_ptr<automation::Program> program() const override {
         if (!started_) throw std::logic_error("Enable Gathering before starting it");
-        routine_run_=false; auto next=run(plan_,network_,policy_,source_); results_=std::move(next.results); detail_.clear(); return std::move(next.program);
+        auto next=run(plan_,network_,policy_,source_); report_counters(); ++report_run_;
+        routine_run_=false; results_=std::move(next.results); detail_.clear(); return std::move(next.program);
     }
 };
 }
